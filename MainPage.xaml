@@ -529,7 +529,7 @@
         </VisualStateManager.VisualStateGroups>
 
         <Grid.RowDefinitions>
-            <RowDefinition Height="32"/>
+            <RowDefinition x:Name="TitleBarRow" Height="32"/>
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
         <Grid.ColumnDefinitions>
@@ -1343,9 +1343,12 @@
                         <Border x:Name="NowPlayingCover" Width="280" Height="280"
                                 Background="{Binding TrackFallbackBrush}" HorizontalAlignment="Center">
                             <Grid>
+                                <FontIcon Glyph="&#xE93C;" FontFamily="Segoe MDL2 Assets" FontSize="72" Foreground="#59FFFFFF"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding ShowAlbumPlaceholder, Converter={StaticResource BoolToVisibility}}"/>
                                 <TextBlock Text="{Binding TrackInitial}" FontSize="84" Foreground="#59FFFFFF"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"
-                                           Visibility="{Binding HasTrackThumbnail, ConverterParameter=Invert, Converter={StaticResource BoolToVisibility}}"/>
+                                           Visibility="{Binding ShowTrackInitial, Converter={StaticResource BoolToVisibility}}"/>
                                 <Image Source="{Binding TrackThumbnail}" Stretch="UniformToFill"
                                        Visibility="{Binding HasTrackThumbnail, Converter={StaticResource BoolToVisibility}}"/>
                             </Grid>
@@ -1410,9 +1413,12 @@
                     <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="8,8,0,0">
                         <Border Width="64" Height="64" Background="{Binding TrackFallbackBrush}">
                             <Grid>
+                                <FontIcon Glyph="&#xE93C;" FontFamily="Segoe MDL2 Assets" FontSize="24" Foreground="#59FFFFFF"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding ShowAlbumPlaceholder, Converter={StaticResource BoolToVisibility}}"/>
                                 <TextBlock Text="{Binding TrackInitial}" FontSize="26" Foreground="#59FFFFFF"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"
-                                           Visibility="{Binding HasTrackThumbnail, ConverterParameter=Invert, Converter={StaticResource BoolToVisibility}}"/>
+                                           Visibility="{Binding ShowTrackInitial, Converter={StaticResource BoolToVisibility}}"/>
                                 <Image Source="{Binding TrackThumbnail}" Stretch="UniformToFill"
                                        Visibility="{Binding HasTrackThumbnail, Converter={StaticResource BoolToVisibility}}"/>
                             </Grid>
