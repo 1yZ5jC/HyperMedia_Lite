@@ -10,7 +10,7 @@
   <Identity
     Name="YoungZhouCorp.HyperMedia.UWP.Lite"
     Publisher="CN=Alan"
-    Version="1.0.9.0" />
+    Version="1.0.10.0" />
 
   <mp:PhoneIdentity PhoneProductId="a5f4e146-c05c-4d49-ba4f-2649f18f2489" PhonePublisherId="00000000-0000-0000-0000-000000000000"/>
 
@@ -58,6 +58,8 @@
               <uap:FileType>.flac</uap:FileType>
               <uap:FileType>.ogg</uap:FileType>
               <uap:FileType>.opus</uap:FileType>
+              <uap:FileType>.aiff</uap:FileType>
+              <uap:FileType>.alac</uap:FileType>
             </uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
@@ -72,6 +74,9 @@
               <uap:FileType>.avi</uap:FileType>
               <uap:FileType>.mov</uap:FileType>
               <uap:FileType>.wmv</uap:FileType>
+              <uap:FileType>.mpg</uap:FileType>
+              <uap:FileType>.mpeg</uap:FileType>
+              <uap:FileType>.webm</uap:FileType>
             </uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>
@@ -85,6 +90,9 @@
               <uap:FileType>.png</uap:FileType>
               <uap:FileType>.bmp</uap:FileType>
               <uap:FileType>.gif</uap:FileType>
+              <uap:FileType>.heic</uap:FileType>
+              <uap:FileType>.tif</uap:FileType>
+              <uap:FileType>.tiff</uap:FileType>
             </uap:SupportedFileTypes>
           </uap:FileTypeAssociation>
         </uap:Extension>

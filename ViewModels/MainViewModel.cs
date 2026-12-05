@@ -694,7 +694,12 @@ namespace HyperMedia_Lite.ViewModels
                 return;
             }
 
+            // 文件关联打开的文件可能不在媒体库中，此时只把它们自己作为队列。
             var queue = _allItems.Where(i => i.Kind == item.Kind).ToList();
+            if (!queue.Contains(item))
+            {
+                queue = new List<MediaItem> { item };
+            }
             await _playback.PlayQueueAsync(queue, item);
             PlayerRequested?.Invoke(this, item);
         }
@@ -1315,6 +1320,8 @@ namespace HyperMedia_Lite.ViewModels
             OnPropertyChanged(nameof(HasTrackThumbnail));
             OnPropertyChanged(nameof(TrackFallbackBrush));
             OnPropertyChanged(nameof(TrackInitial));
+            OnPropertyChanged(nameof(ShowTrackInitial));
+            OnPropertyChanged(nameof(ShowAlbumPlaceholder));
             OnPropertyChanged(nameof(CurrentTimeText));
             OnPropertyChanged(nameof(TotalTimeText));
             OnPropertyChanged(nameof(PlaybackDuration));
@@ -1861,6 +1868,12 @@ namespace HyperMedia_Lite.ViewModels
         public BitmapImage TrackThumbnail => _playback.CurrentItem?.Thumbnail;
 
         public bool HasTrackThumbnail => TrackThumbnail != null;
+
+        /// <summary>有曲目但没有封面时显示标题首字。</summary>
+        public bool ShowTrackInitial => CurrentTrack != null && !HasTrackThumbnail;
+
+        /// <summary>没有播放任务时显示专辑图标（Segoe MDL2 的 MusicAlbum）。</summary>
+        public bool ShowAlbumPlaceholder => CurrentTrack == null;
 
         public SolidColorBrush TrackFallbackBrush =>
             _playback.CurrentItem?.FallbackBrush ?? new SolidColorBrush(Colors.Gray);

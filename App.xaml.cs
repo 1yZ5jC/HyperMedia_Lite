@@ -70,7 +70,38 @@ namespace HyperMedia_Lite
             HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("OnLaunched entered");
             LogStartup("OnLaunched begin");
 
-            // 自定义标题栏：只在启动时设置一次，之后绝不改动（运行时切换会导致布局错乱）。
+            Frame rootFrame = EnsureRootFrame();
+
+            if (e.PrelaunchActivated == false)
+            {
+                if (rootFrame.Content == null)
+                {
+                    LogStartup("navigating to MainPage");
+                    rootFrame.Navigate(typeof(MainPage), e.Arguments);
+                    LogStartup("MainPage navigated");
+                }
+                Window.Current.Activate();
+                LogStartup("window activated");
+                _ = MainViewModel.ApplyIdleTileAsync();
+            }
+        }
+
+        /// <summary>通过文件关联打开媒体文件：把文件交给 MainPage 打开对应音频 / 视频 / 图片。</summary>
+        protected override void OnFileActivated(FileActivatedEventArgs e)
+        {
+            HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("OnFileActivated entered files=" + e.Files.Count);
+            LogStartup("OnFileActivated begin");
+
+            Frame rootFrame = EnsureRootFrame();
+            rootFrame.Navigate(typeof(MainPage), e.Files);
+            Window.Current.Activate();
+            HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("OnFileActivated navigated with files");
+            _ = MainViewModel.ApplyIdleTileAsync();
+        }
+
+        private Frame EnsureRootFrame()
+        {
+            // 自定义标题栏只在启动时设置一次，运行时反复切换会导致布局错乱。
             try
             {
                 CoreApplication.GetCurrentView().TitleBar.ExtendViewIntoTitleBar = true;
@@ -82,43 +113,17 @@ namespace HyperMedia_Lite
             }
 
             Frame rootFrame = Window.Current.Content as Frame;
-
-            // 不要在窗口已包含内容时重复应用程序初始化，
-            // 只需确保窗口处于活动状态
             if (rootFrame == null)
             {
-                // 创建要充当导航上下文的框架，并导航到第一页
                 rootFrame = new Frame();
-
                 rootFrame.NavigationFailed += OnNavigationFailed;
-
-                // 缓存页面：从歌词选择面板返回时保留「正在播放」浮层状态。
                 rootFrame.CacheSize = 3;
-
-                // 将框架放在当前窗口中
                 Window.Current.Content = rootFrame;
-
                 LogStartup("frame created, applying theme");
-                // 应用主题与强调色（默认跟随系统）
                 ThemeService.Load();
                 LogStartup("theme applied");
             }
-
-            if (e.PrelaunchActivated == false)
-            {
-                if (rootFrame.Content == null)
-                {
-                    LogStartup("navigating to MainPage");
-                    rootFrame.Navigate(typeof(MainPage), e.Arguments);
-                    LogStartup("MainPage navigated");
-                }
-                // 确保当前窗口处于活动状态
-                Window.Current.Activate();
-                LogStartup("window activated");
-
-                // 播放优先模式：启动时没有播放任务就显示图片磁贴。
-                _ = MainViewModel.ApplyIdleTileAsync();
-            }
+            return rootFrame;
         }
 
         private static void LogStartup(string step)

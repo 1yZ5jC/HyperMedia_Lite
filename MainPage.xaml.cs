@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Windows.Foundation;
 using Windows.Media.Playback;
+using Windows.Storage;
 using Windows.System;
 using Windows.UI.Core;
 using Windows.UI.Xaml;
@@ -132,6 +133,38 @@ namespace HyperMedia_Lite
                     _viewModel.Select(NavTarget.Photos);
                 }
                 OnPhotoRequested(this, item);
+            }
+
+            // 文件关联启动：打开传入的媒体文件。
+            if (e.Parameter is IReadOnlyList<IStorageItem> files && files.Count > 0)
+            {
+                _ = OpenFilesFromAssociationAsync(files);
+            }
+        }
+
+        private async System.Threading.Tasks.Task OpenFilesFromAssociationAsync(
+            IReadOnlyList<IStorageItem> files)
+        {
+            try
+            {
+                var storageFiles = files.OfType<StorageFile>().ToList();
+                DebugLog.Write("FILE", $"file activation count={storageFiles.Count}");
+                foreach (var file in storageFiles)
+                {
+                    var kind = LibraryService.GetKind(file.FileType);
+                    if (kind == null)
+                    {
+                        DebugLog.Write("FILE", $"unsupported file type {file.FileType}");
+                        continue;
+                    }
+                    var item = new MediaItem(file, kind.Value);
+                    await item.LoadPropertiesAsync();
+                    await _viewModel.OpenItemAsync(item);
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLog.Write("FILE", "open file activation failed: " + ex.Message);
             }
         }
 
@@ -1237,6 +1270,12 @@ namespace HyperMedia_Lite
         {
             _photoItems = _viewModel.CurrentItems.Where(i => i.Kind == MediaKind.Photo).ToList();
             _photoIndex = _photoItems.IndexOf(item);
+            if (_photoIndex < 0)
+            {
+                // 文件关联打开的图片不一定在媒体库里，单独组成可翻页列表。
+                _photoItems = new List<MediaItem> { item };
+                _photoIndex = 0;
+            }
             PhotoOverlay.Visibility = Visibility.Visible;
             UpdateTitleBarAppearance();
             Filmstrip.ItemsSource = _photoItems;

@@ -1109,9 +1109,13 @@
                         Click="OpenPlayer_Click" AutomationProperties.Name="展开播放页面">
                     <Border x:Name="PlayerCoverBorder" Background="{Binding TrackFallbackBrush}">
                         <Grid>
+                            <FontIcon Glyph="&#xE93C;" FontFamily="Segoe MDL2 Assets"
+                                      FontSize="32" Foreground="White"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      Visibility="{Binding ShowAlbumPlaceholder, Converter={StaticResource BoolToVisibility}}"/>
                             <TextBlock Text="{Binding TrackInitial}" FontSize="32" Foreground="White"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
-                                       Visibility="{Binding HasTrackThumbnail, ConverterParameter=Invert, Converter={StaticResource BoolToVisibility}}"/>
+                                       Visibility="{Binding ShowTrackInitial, Converter={StaticResource BoolToVisibility}}"/>
                             <Image Source="{Binding TrackThumbnail}" Stretch="UniformToFill"
                                    Visibility="{Binding HasTrackThumbnail, Converter={StaticResource BoolToVisibility}}"/>
                         </Grid>
