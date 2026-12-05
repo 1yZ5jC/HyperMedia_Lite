@@ -751,6 +751,7 @@ namespace HyperMedia_Lite
                     view.TryEnterFullScreenMode();
                 }
                 UpdateTitleBarAppearance();
+                ImmersiveTitleBar.Apply(AppTitleBar, TitleBarRow);
             }
             catch { }
         }
@@ -872,14 +873,7 @@ namespace HyperMedia_Lite
 
                 // 只在真正的窗口全屏模式（播放页/灯箱的放大按钮）隐藏自绘标题栏；
                 // 普通的播放覆盖层不是全屏，标题栏必须保留。
-                bool fullscreen = false;
-                try
-                {
-                    fullscreen = ApplicationView.GetForCurrentView().IsFullScreenMode;
-                }
-                catch { }
-                AppTitleBar.Visibility = fullscreen ? Visibility.Collapsed : Visibility.Visible;
-                TitleBarRow.Height = fullscreen ? new GridLength(0) : new GridLength(32);
+                ImmersiveTitleBar.Apply(AppTitleBar, TitleBarRow);
             }
             catch { }
         }

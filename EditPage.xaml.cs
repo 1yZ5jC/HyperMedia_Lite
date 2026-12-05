@@ -15,6 +15,7 @@ using Windows.UI.Xaml.Controls.Primitives;
 using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Media.Imaging;
+using Windows.UI.ViewManagement;
 using Windows.UI.Xaml.Navigation;
 
 namespace HyperMedia_Lite
@@ -45,12 +46,22 @@ namespace HyperMedia_Lite
             InitializeComponent();
             try { Window.Current.SetTitleBar(AppTitleBar); } catch { }
             Window.Current.CoreWindow.Activated += CoreWindow_Activated;
+            Helpers.ImmersiveTitleBar.PageVisibleBoundsChanged += ImmersiveTitleBar_VisibleBoundsChanged;
+            Helpers.ImmersiveTitleBar.Attach(this, AppTitleBar, TitleBarRow);
         }
 
-        protected override void OnNavigatedFrom(NavigationEventArgs e)
+              protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
             Window.Current.CoreWindow.Activated -= CoreWindow_Activated;
+            Helpers.ImmersiveTitleBar.Detach();
+            Helpers.ImmersiveTitleBar.Apply(AppTitleBar, TitleBarRow);
             base.OnNavigatedFrom(e);
+        }
+
+        private void ImmersiveTitleBar_VisibleBoundsChanged(ApplicationView sender, object args)
+        {
+            var ignored = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal,
+                () => Helpers.ImmersiveTitleBar.Apply(AppTitleBar, TitleBarRow));
         }
 
         private void CoreWindow_Activated(CoreWindow sender, WindowActivatedEventArgs args)
@@ -70,6 +81,7 @@ namespace HyperMedia_Lite
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            Helpers.ImmersiveTitleBar.Apply(AppTitleBar, TitleBarRow);
             EditorToolPanel.Visibility = Window.Current.Bounds.Width < 700
                 ? Visibility.Collapsed : Visibility.Visible;
             _sourceItem = e.Parameter as MediaItem;
