@@ -212,7 +212,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Slider Style="{StaticResource EditorSliderStyle}" x:Name="BrightnessSlider" Minimum="-100" Maximum="100" Value="0"
+                        <Slider IsThumbToolTipEnabled="False" Style="{StaticResource EditorSliderStyle}" x:Name="BrightnessSlider" Minimum="-100" Maximum="100" Value="0"
                             ValueChanged="Adjustment_Changed"
                             Foreground="{StaticResource OverlaySliderFillBrush}"
                             Background="{StaticResource OverlaySliderTrackBrush}"/>
@@ -224,7 +224,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Slider Style="{StaticResource EditorSliderStyle}" x:Name="ContrastSlider" Minimum="-100" Maximum="100" Value="0"
+                        <Slider IsThumbToolTipEnabled="False" Style="{StaticResource EditorSliderStyle}" x:Name="ContrastSlider" Minimum="-100" Maximum="100" Value="0"
                             ValueChanged="Adjustment_Changed"
                             Foreground="{StaticResource OverlaySliderFillBrush}"
                             Background="{StaticResource OverlaySliderTrackBrush}"/>
@@ -236,7 +236,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Slider Style="{StaticResource EditorSliderStyle}" x:Name="SaturationSlider" Minimum="-100" Maximum="100" Value="0"
+                        <Slider IsThumbToolTipEnabled="False" Style="{StaticResource EditorSliderStyle}" x:Name="SaturationSlider" Minimum="-100" Maximum="100" Value="0"
                             ValueChanged="Adjustment_Changed"
                             Foreground="{StaticResource OverlaySliderFillBrush}"
                             Background="{StaticResource OverlaySliderTrackBrush}"/>
@@ -248,7 +248,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Slider Style="{StaticResource EditorSliderStyle}" x:Name="TemperatureSlider" Minimum="-100" Maximum="100" Value="0"
+                        <Slider IsThumbToolTipEnabled="False" Style="{StaticResource EditorSliderStyle}" x:Name="TemperatureSlider" Minimum="-100" Maximum="100" Value="0"
                             ValueChanged="Adjustment_Changed"
                             Foreground="{StaticResource OverlaySliderFillBrush}"
                             Background="{StaticResource OverlaySliderTrackBrush}"/>
@@ -260,7 +260,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Slider Style="{StaticResource EditorSliderStyle}" x:Name="TintSlider" Minimum="-100" Maximum="100" Value="0"
+                        <Slider IsThumbToolTipEnabled="False" Style="{StaticResource EditorSliderStyle}" x:Name="TintSlider" Minimum="-100" Maximum="100" Value="0"
                             ValueChanged="Adjustment_Changed"
                             Foreground="{StaticResource OverlaySliderFillBrush}"
                             Background="{StaticResource OverlaySliderTrackBrush}"/>
@@ -286,7 +286,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Slider Style="{StaticResource EditorSliderStyle}" x:Name="BlurSlider" Minimum="0" Maximum="20" Value="0"
+                        <Slider IsThumbToolTipEnabled="False" Style="{StaticResource EditorSliderStyle}" x:Name="BlurSlider" Minimum="0" Maximum="20" Value="0"
                             ValueChanged="Adjustment_Changed"
                             Foreground="{StaticResource OverlaySliderFillBrush}"
                             Background="{StaticResource OverlaySliderTrackBrush}"/>
@@ -298,7 +298,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Slider Style="{StaticResource EditorSliderStyle}" x:Name="SharpenSlider" Minimum="0" Maximum="200" Value="0"
+                        <Slider IsThumbToolTipEnabled="False" Style="{StaticResource EditorSliderStyle}" x:Name="SharpenSlider" Minimum="0" Maximum="200" Value="0"
                             ValueChanged="Adjustment_Changed"
                             Foreground="{StaticResource OverlaySliderFillBrush}"
                             Background="{StaticResource OverlaySliderTrackBrush}"/>
@@ -310,7 +310,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Slider Style="{StaticResource EditorSliderStyle}" x:Name="VignetteSlider" Minimum="0" Maximum="100" Value="0"
+                        <Slider IsThumbToolTipEnabled="False" Style="{StaticResource EditorSliderStyle}" x:Name="VignetteSlider" Minimum="0" Maximum="100" Value="0"
                             ValueChanged="Adjustment_Changed"
                             Foreground="{StaticResource OverlaySliderFillBrush}"
                             Background="{StaticResource OverlaySliderTrackBrush}"/>
@@ -341,7 +341,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Slider Style="{StaticResource EditorSliderStyle}" x:Name="WatermarkSizeSlider"
+                        <Slider IsThumbToolTipEnabled="False" Style="{StaticResource EditorSliderStyle}" x:Name="WatermarkSizeSlider"
                                 Minimum="12" Maximum="96" Value="32"
                                 Foreground="{StaticResource OverlaySliderFillBrush}"
                                 Background="{StaticResource OverlaySliderTrackBrush}"/>
@@ -361,7 +361,7 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Slider Style="{StaticResource EditorSliderStyle}" x:Name="FrameThicknessSlider"
+                        <Slider IsThumbToolTipEnabled="False" Style="{StaticResource EditorSliderStyle}" x:Name="FrameThicknessSlider"
                                 Minimum="2" Maximum="60" Value="12"
                                 Foreground="{StaticResource OverlaySliderFillBrush}"
                                 Background="{StaticResource OverlaySliderTrackBrush}"/>

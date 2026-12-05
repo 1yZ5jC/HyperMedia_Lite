@@ -14,6 +14,7 @@
         <SolidColorBrush x:Key="PageBackgroundBrush" Color="#FFF1F1F1"/>
         <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FF1A1A1A"/>
         <SolidColorBrush x:Key="TextSecondaryBrush" Color="#FF767676"/>
+        <SolidColorBrush x:Key="CardBorderBrush" Color="#FFE8E8E8"/>
 
         <Style x:Key="EditorIconButtonStyle" TargetType="Button">
             <Setter Property="Background" Value="Transparent"/>

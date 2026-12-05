@@ -155,6 +155,7 @@ namespace HyperMedia_Lite.Services
             SetColor("PageBackgroundBrush", dark ? Hex(0x000000) : Hex(0xF1F1F1));
             SetColor("TextPrimaryBrush", dark ? Hex(0xFFFFFF) : Hex(0x1A1A1A));
             SetColor("TextSecondaryBrush", dark ? Hex(0xB0B0B0) : Hex(0x767676));
+            SetColor("CardBorderBrush", dark ? Hex(0x333333) : Hex(0xE8E8E8));
 
             // 填充条、轨道与指示器使用三种明显不同的颜色，保证拨杆始终可辨。
             bool lightAccent = IsLight(accent);

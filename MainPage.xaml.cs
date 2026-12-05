@@ -1368,9 +1368,22 @@ namespace HyperMedia_Lite
 
         private void ZoomSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
         {
+            // InitializeComponent 期间滑杆先于文本解析，ValueChanged 可能在字段赋值前触发。
+            if (ZoomValueText != null)
+            {
+                ZoomValueText.Text = $"{Math.Round(e.NewValue)}%";
+            }
             if (!_updatingZoomSlider && PhotoOverlay.Visibility == Visibility.Visible)
             {
                 PhotoViewer.SetZoomFactor((float)(e.NewValue / 100.0));
+            }
+        }
+
+        private void VolumeSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+        {
+            if (VolumeValueText != null)
+            {
+                VolumeValueText.Text = $"{Math.Round(e.NewValue)}%";
             }
         }
 

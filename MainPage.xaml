@@ -73,7 +73,7 @@
         </DataTemplate>
         <DataTemplate x:Key="HomeCardTemplate" x:DataType="models:MediaItem">
             <Border Padding="10"
-                    Background="#FFF8F8F8" BorderBrush="#FFE8E8E8" BorderThickness="1">
+                    Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="52"/>
@@ -1180,9 +1180,12 @@
                                 </StackPanel>
                             </Button>
                             <FontIcon Glyph="&#xE767;" FontFamily="Segoe MDL2 Assets" FontSize="18" Foreground="White"/>
-                            <Slider RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}" x:Name="VolumeSlider" Width="120" Minimum="0" Maximum="100" Margin="12,0,0,0"
+                            <Slider IsThumbToolTipEnabled="False" RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}" x:Name="VolumeSlider" Width="120" Minimum="0" Maximum="100" Margin="12,0,0,0"
                                     Value="{Binding Volume, Mode=TwoWay}" VerticalAlignment="Center"
+                                    ValueChanged="VolumeSlider_ValueChanged"
                                     Foreground="{StaticResource SliderFillBrush}" Background="{StaticResource SliderTrackBrush}"/>
+                            <TextBlock x:Name="VolumeValueText" Text="50%" FontSize="11" Foreground="White"
+                                       VerticalAlignment="Center" Margin="6,0,0,0" MinWidth="34"/>
                             <Button x:Name="MoreButton" Style="{StaticResource PlaybackIconButtonStyle}" Margin="14,0,0,0"
                                     ToolTipService.ToolTip="更多" AutomationProperties.Name="更多">
                                 <FontIcon Glyph="&#xE712;" FontFamily="Segoe MDL2 Assets" FontSize="18"/>
@@ -1215,7 +1218,7 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="{Binding CurrentTimeText}" FontSize="11"
                                    Foreground="White" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                        <Slider RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}" Grid.Column="1" Minimum="0" Maximum="{Binding PlaybackDuration}"
+                        <Slider IsThumbToolTipEnabled="False" RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}" Grid.Column="1" Minimum="0" Maximum="{Binding PlaybackDuration}"
                                 Value="{Binding PlaybackPosition, Mode=TwoWay}" VerticalAlignment="Center"
                                 Foreground="{StaticResource SliderFillBrush}" Background="{StaticResource SliderTrackBrush}"/>
                         <TextBlock Grid.Column="2" Text="{Binding TotalTimeText}" FontSize="11"
@@ -1598,7 +1601,7 @@
                                     </Flyout.FlyoutPresenterStyle>
                                     <StackPanel Width="200" Padding="12">
                                         <TextBlock Text="音量" FontSize="12" Foreground="#CCFFFFFF"/>
-                                        <Slider RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}" Minimum="0" Maximum="100" Margin="0,10,0,0"
+                                        <Slider IsThumbToolTipEnabled="False" RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}" Minimum="0" Maximum="100" Margin="0,10,0,0"
                                                 Value="{Binding Volume, Mode=TwoWay}"
                                                 Foreground="{StaticResource OverlaySliderFillBrush}"
                                                 Background="{StaticResource OverlaySliderTrackBrush}"
@@ -1667,7 +1670,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="{Binding CurrentTimeText}" FontSize="11" Foreground="White"
                                Margin="0,0,8,0" VerticalAlignment="Center"/>
-                    <Slider RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}" Grid.Column="1" Minimum="0" Maximum="{Binding PlaybackDuration}"
+                    <Slider IsThumbToolTipEnabled="False" RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}" Grid.Column="1" Minimum="0" Maximum="{Binding PlaybackDuration}"
                             Value="{Binding PlaybackPosition, Mode=TwoWay}"
                             Foreground="{StaticResource OverlaySliderFillBrush}"
                             Background="{StaticResource OverlaySliderTrackBrush}"/>
@@ -1905,12 +1908,14 @@
                            HorizontalAlignment="Left" TextTrimming="CharacterEllipsis"
                            TextWrapping="NoWrap"/>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Slider RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}" x:Name="ZoomSlider" Width="120" Minimum="10" Maximum="1000" StepFrequency="1"
+                    <Slider IsThumbToolTipEnabled="False" RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}" x:Name="ZoomSlider" Width="120" Minimum="10" Maximum="1000" StepFrequency="1"
                             Value="100" VerticalAlignment="Center" Margin="0,0,8,0"
                             ValueChanged="ZoomSlider_ValueChanged"
                             Foreground="{StaticResource OverlaySliderFillBrush}"
                             Background="{StaticResource OverlaySliderTrackBrush}"
                             AutomationProperties.Name="缩放"/>
+                    <TextBlock x:Name="ZoomValueText" Text="100%" FontSize="11" Foreground="White"
+                               VerticalAlignment="Center" Margin="0,0,8,0" MinWidth="42"/>
                     <Button x:Name="PhotoFitButton" Style="{StaticResource OverlayIconButtonStyle}" Margin="0,0,4,0"
                             ToolTipService.ToolTip="适应窗口 (0)"
                             Click="Fit_Click" AutomationProperties.Name="适应窗口">
