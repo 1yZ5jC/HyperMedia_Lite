@@ -233,16 +233,118 @@ namespace HyperMedia_Lite
             CloseMenu();
         }
 
+        private Storyboard _menuOpenStoryboard;
+        private Storyboard _menuCloseStoryboard;
+        private bool _menuAnimating;
+
         private void OpenMenu()
         {
-            MenuOverlay.Visibility = Visibility.Visible;
+            if (_menuAnimating) return;
             ClickAway.Visibility = Visibility.Visible;
+            if (MenuOverlay.Visibility == Visibility.Visible)
+            {
+                return;
+            }
+
+            if (!AnimationSettings.MenuAnimationEnabled)
+            {
+                MenuOverlay.Visibility = Visibility.Visible;
+                return;
+            }
+            _menuAnimating = true;
+
+            // 弹出：从左侧滑入（TranslateX -260 → 0）+ 淡入。
+            MenuOverlay.Visibility = Visibility.Visible;
+            MenuOverlay.Opacity = 0;
+
+            var slide = new DoubleAnimation
+            {
+                From = -260,
+                To = 0,
+                Duration = new Duration(TimeSpan.FromMilliseconds(AnimationSettings.MenuOpenMilliseconds)),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            Storyboard.SetTarget(slide, MenuOverlay);
+            Storyboard.SetTargetProperty(slide, "(UIElement.RenderTransform).(CompositeTransform.TranslateX)");
+
+            var fade = new DoubleAnimation
+            {
+                From = 0,
+                To = 1,
+                Duration = new Duration(TimeSpan.FromMilliseconds(Math.Max(60, AnimationSettings.MenuOpenMilliseconds * 2 / 3)))
+            };
+            Storyboard.SetTarget(fade, MenuOverlay);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+
+            var transform = MenuOverlay.RenderTransform as CompositeTransform ?? new CompositeTransform();
+            transform.TranslateX = -260;
+            MenuOverlay.RenderTransform = transform;
+
+            _menuOpenStoryboard = new Storyboard();
+            _menuOpenStoryboard.Children.Add(slide);
+            _menuOpenStoryboard.Children.Add(fade);
+            _menuOpenStoryboard.Completed += (s, e) =>
+            {
+                MenuOverlay.Opacity = 1;
+                transform.TranslateX = 0;
+                MenuOverlay.RenderTransform = transform;
+                _menuAnimating = false;
+            };
+            _menuOpenStoryboard.Begin();
         }
 
         private void CloseMenu()
         {
-            MenuOverlay.Visibility = Visibility.Collapsed;
-            ClickAway.Visibility = Visibility.Collapsed;
+            if (_menuAnimating) return;
+            if (MenuOverlay.Visibility != Visibility.Visible)
+            {
+                ClickAway.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            if (!AnimationSettings.MenuAnimationEnabled)
+            {
+                MenuOverlay.Visibility = Visibility.Collapsed;
+                ClickAway.Visibility = Visibility.Collapsed;
+                return;
+            }
+            _menuAnimating = true;
+
+            // 收起：滑出左侧（TranslateX 0 → -260）+ 淡出，完成后再隐藏。
+            var slide = new DoubleAnimation
+            {
+                From = 0,
+                To = -260,
+                Duration = new Duration(TimeSpan.FromMilliseconds(AnimationSettings.MenuCloseMilliseconds)),
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }
+            };
+            Storyboard.SetTarget(slide, MenuOverlay);
+            Storyboard.SetTargetProperty(slide, "(UIElement.RenderTransform).(CompositeTransform.TranslateX)");
+
+            var fade = new DoubleAnimation
+            {
+                From = 1,
+                To = 0,
+                Duration = new Duration(TimeSpan.FromMilliseconds(Math.Max(60, AnimationSettings.MenuCloseMilliseconds * 4 / 5)))
+            };
+            Storyboard.SetTarget(fade, MenuOverlay);
+            Storyboard.SetTargetProperty(fade, "Opacity");
+
+            var transform = MenuOverlay.RenderTransform as CompositeTransform ?? new CompositeTransform();
+            MenuOverlay.RenderTransform = transform;
+
+            _menuCloseStoryboard = new Storyboard();
+            _menuCloseStoryboard.Children.Add(slide);
+            _menuCloseStoryboard.Children.Add(fade);
+            _menuCloseStoryboard.Completed += (s, e) =>
+            {
+                MenuOverlay.Visibility = Visibility.Collapsed;
+                MenuOverlay.Opacity = 1;
+                transform.TranslateX = -260;
+                MenuOverlay.RenderTransform = transform;
+                _menuAnimating = false;
+            };
+            _menuCloseStoryboard.Begin();
         }
 
         private void Back_Click(object sender, RoutedEventArgs e)

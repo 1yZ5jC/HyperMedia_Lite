@@ -82,6 +82,7 @@ namespace HyperMedia_Lite
             }
 
             string wheelMode = PhotoViewerSettings.MouseWheelMode;
+
             foreach (var item in WheelModeCombo.Items)
             {
                 if (item is ComboBoxItem comboItem && comboItem.Tag is string tag && tag == wheelMode)
@@ -89,6 +90,25 @@ namespace HyperMedia_Lite
                     WheelModeCombo.SelectedItem = comboItem;
                     break;
                 }
+            }
+
+            string menuAnim = AnimationSettings.MenuAnimationMode;
+            foreach (var item in MenuAnimationCombo.Items)
+            {
+                if (item is ComboBoxItem comboItem && comboItem.Tag is string tag && tag == menuAnim)
+                {
+                    MenuAnimationCombo.SelectedItem = comboItem;
+                    break;
+                }
+            }
+        }
+
+        private void MenuAnimationCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (MenuAnimationCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+            {
+                AnimationSettings.MenuAnimationMode = tag;
+                DebugLog.Write("UI", $"menu animation mode -> {tag}");
             }
         }
 
