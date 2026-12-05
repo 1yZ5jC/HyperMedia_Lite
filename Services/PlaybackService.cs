@@ -1,6 +1,7 @@
 using HyperMedia_Lite.Helpers;
 using HyperMedia_Lite.Models;
 using System;
+using System.Text;
 using Windows.ApplicationModel.Core;
 using Windows.Storage;
 using System.Collections.Generic;
@@ -43,6 +44,15 @@ namespace HyperMedia_Lite.Services
         public static PlaybackService Current => LazyInstance.Value;
 
         public MediaPlayer Player => _player;
+
+        /// <summary>最近一次打开的视频轨诊断（编码 / 分辨率 / 解码器状态）。</summary>
+        public string LastVideoDiagnostics { get; private set; } = string.Empty;
+
+        /// <summary>
+        /// 视频画面实际由 MediaElement 后端承载（MediaPlayerElement 不可用）时，
+        /// 现代播放路径也必须把视频交给后端，否则只有声音没有画面。
+        /// </summary>
+        public bool ForceVideoBackend { get; set; }
 
         // 最低版本已是 16299（manifest 15063），可直接使用 14393+ 的 MediaPlaybackItem。
         private MediaPlaybackItem _playbackItem;
@@ -407,9 +417,12 @@ namespace HyperMedia_Lite.Services
 
             try
             {
-                if (_useLegacyPlayback && _videoBackend != null && item.Kind == MediaKind.Video)
+                if (item.Kind == MediaKind.Video && _videoBackend != null
+                    && (_useLegacyPlayback || ForceVideoBackend))
                 {
-                    // 10240：视频走 MediaElement 后端，应用内播放。
+                    // 视频走 MediaElement 后端（10240 或 MediaPlayerElement 创建失败时）。
+                    _playbackItem = null;
+                    _player.Source = null;
                     await _videoBackend.PlayAsync(item.File);
                 }
                 else if (!_useLegacyPlayback)
@@ -418,6 +431,8 @@ namespace HyperMedia_Lite.Services
                     try
                     {
                         _playbackItem = new MediaPlaybackItem(MediaSource.CreateFromStorageFile(item.File));
+                        _playbackItem.VideoTracksChanged += OnPlaybackItemVideoTracksChanged;
+                        LogVideoTrackDiagnostics(_playbackItem);
                         _player.Source = _playbackItem;
                     }
                     catch (Exception ex)
@@ -441,6 +456,87 @@ namespace HyperMedia_Lite.Services
 
             RaiseItemChanged();
             RaiseStateChanged();
+        }
+
+        private void OnPlaybackItemVideoTracksChanged(MediaPlaybackItem sender, Windows.Foundation.Collections.IVectorChangedEventArgs args)
+        {
+            LogVideoTrackDiagnostics(sender);
+        }
+
+        private void LogVideoTrackDiagnostics(MediaPlaybackItem item)
+        {
+            if (item == null)
+            {
+                return;
+            }
+            try
+            {
+                var tracks = item.VideoTracks;
+                var lines = new List<string>();
+                DebugLog.WriteAlways("HDR", $"video tracks={tracks.Count}");
+                for (int i = 0; i < tracks.Count; i++)
+                {
+                    var track = tracks[i];
+                    if (track == null) continue;
+
+                    var support = track.SupportInfo;
+                    var props = track.GetEncodingProperties();
+                    string line = $"track[{i}] subtype={props.Subtype} " +
+                        $"{props.Width}x{props.Height} bitrate={props.Bitrate} " +
+                        $"decoder={support.DecoderStatus} source={support.MediaSourceStatus}";
+                    DebugLog.WriteAlways("HDR", line);
+                    lines.Add(line);
+
+                    // 解码器打开失败时会带扩展错误，这里记录下来用于定位。
+                    track.OpenFailed += OnVideoTrackOpenFailed;
+                }
+
+                if (lines.Count > 0)
+                {
+                    LastVideoDiagnostics = string.Join(Environment.NewLine, lines);
+                }
+            }
+            catch (Exception ex)
+            {
+                DebugLog.WriteAlways("HDR", "log video track failed: " + ex.Message);
+            }
+        }
+
+        private void OnVideoTrackOpenFailed(Windows.Media.Core.VideoTrack sender, Windows.Media.Core.VideoTrackOpenFailedEventArgs args)
+        {
+            string message = args.ExtendedError == null
+                ? "unknown"
+                : $"{args.ExtendedError.Message} (0x{args.ExtendedError.HResult:X8})";
+            DebugLog.WriteAlways("HDR", $"video track open failed: {message}");
+        }
+
+        /// <summary>枚举系统已安装的视频解码器（用于判断 HEVC / HDR10 支持是否缺失）。</summary>
+        public async System.Threading.Tasks.Task<string> GetVideoCodecSummaryAsync()
+        {
+            // CodecQuery 随 UniversalApiContract v4 (15063) 引入。
+            if (!UwpCompat.HasContractV4)
+            {
+                return "codec query unavailable";
+            }
+            try
+            {
+                var query = new CodecQuery();
+                var decoders = await query.FindAllAsync(
+                    CodecKind.Video, CodecCategory.Decoder, string.Empty);
+                var names = new List<string>();
+                foreach (var codec in decoders)
+                {
+                    names.Add(codec.DisplayName);
+                }
+                string summary = string.Join(", ", names);
+                DebugLog.WriteAlways("HDR", $"video decoders: {summary}");
+                return summary;
+            }
+            catch (Exception ex)
+            {
+                DebugLog.WriteAlways("HDR", "codec query failed: " + ex.Message);
+                return "unknown";
+            }
         }
 
         public void TogglePlayPause()

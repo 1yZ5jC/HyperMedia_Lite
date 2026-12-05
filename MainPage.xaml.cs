@@ -533,27 +533,27 @@ namespace HyperMedia_Lite
                 return;
             }
 
-            // 用反射构造，避免在最低版本 10240 的编译单元中直接引用 14393+ 类型。
+            // 编译期最低版本已是 16299，MediaPlayerElement（14393+）可直接实例化；
+            // 之前用反射创建，Type.GetType 在部分环境返回 null 会静默回退 MediaElement，
+            // 而现代播放路径又不使用 MediaElement，导致视频只有声音没有画面。
             try
             {
-                var type = Type.GetType(
-                    "Windows.UI.Xaml.Controls.MediaPlayerElement, Windows.UI.Xaml, ContentType=WindowsRuntime");
-                if (type != null)
+                var element = new Windows.UI.Xaml.Controls.MediaPlayerElement
                 {
-                    var element = (FrameworkElement)Activator.CreateInstance(type);
-                    type.GetProperty("AreTransportControlsEnabled")?.SetValue(element, false);
-                    type.GetProperty("Stretch")?.SetValue(element, Windows.UI.Xaml.Media.Stretch.Uniform);
-                    type.GetProperty("HorizontalAlignment")?.SetValue(element, HorizontalAlignment.Stretch);
-                    type.GetProperty("VerticalAlignment")?.SetValue(element, VerticalAlignment.Stretch);
-                    type.GetMethod("SetMediaPlayer")?.Invoke(element, new object[] { _playback.Player });
-                    _videoElement = element;
-                    VideoHost.Children.Add(element);
-                    return;
-                }
+                    AreTransportControlsEnabled = false,
+                    Stretch = Windows.UI.Xaml.Media.Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    VerticalAlignment = VerticalAlignment.Stretch
+                };
+                element.SetMediaPlayer(_playback.Player);
+                _videoElement = element;
+                VideoHost.Children.Add(element);
+                DebugLog.WriteAlways("VIDEO", "video surface: MediaPlayerElement (direct)");
+                return;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                // 回退到 MediaElement 后端
+                DebugLog.WriteAlways("VIDEO", "MediaPlayerElement creation failed: " + ex.Message);
             }
 
             _legacyVideoElement = new MediaElement
@@ -564,6 +564,9 @@ namespace HyperMedia_Lite
             };
             VideoHost.Children.Add(_legacyVideoElement);
             _playback.VideoBackend = new MediaElementVideoBackend(_legacyVideoElement);
+            // 现代播放路径也要把视频交给 MediaElement 后端，否则只有声音没有画面。
+            _playback.ForceVideoBackend = true;
+            DebugLog.WriteAlways("VIDEO", "video surface: MediaElement fallback (ForceVideoBackend=true)");
         }
 
         private void OnPlayerRequested(object sender, MediaItem item)
@@ -608,12 +611,28 @@ namespace HyperMedia_Lite
             }
         }
 
-        private void StartVideoDecodeProbe()
+        private async void StartVideoDecodeProbe()
         {
+            // MediaElement 回退路径下 MediaPlayer 的画面不会显示，直接提示后端问题。
+            string surface = _videoElement != null ? "MediaPlayerElement"
+                : _legacyVideoElement != null ? "MediaElement(fallback)" : "none";
+            DebugLog.Write("VIDEO", $"probe start surface={surface} forceBackend={_playback.ForceVideoBackend}");
+            if (surface != "MediaPlayerElement")
+            {
+                VideoCodecWarningText.Text =
+                    $"视频后端为 {surface}，无法在应用内渲染画面。\n" +
+                    $"轨诊断：{_playback.LastVideoDiagnostics}";
+                VideoCodecWarning.Visibility = Visibility.Visible;
+                return;
+            }
+
             if (!UwpCompat.HasMediaPlayerElement || _playback.Player?.PlaybackSession == null)
             {
                 return;
             }
+
+            string codecs = await _playback.GetVideoCodecSummaryAsync();
+            DebugLog.Write("VIDEO", $"installed video decoders: {codecs}");
 
             _videoProbeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
             int ticks = 0;
@@ -656,7 +675,9 @@ namespace HyperMedia_Lite
 
                 VideoCodecWarningText.Text =
                     $"检测到音频轨，但视频轨没有输出画面（编码：{subtype}，解码器状态：{decoder}）。\n" +
-                    "HDR / H.265（HEVC Main10）需要系统安装对应编解码器，且显示器支持 HDR。请安装「HEVC 视频扩展」，或改用系统播放器打开。";
+                    $"轨诊断：{_playback.LastVideoDiagnostics}\n" +
+                    $"系统视频解码器：{codecs}\n" +
+                    "HDR / H.265（HEVC Main10）需要系统安装对应编解码器。请安装「HEVC 视频扩展」，或改用系统播放器打开。";
                 VideoCodecWarning.Visibility = Visibility.Visible;
                 DebugLog.Write("VIDEO", $"video decode probe: audio-only, subtype={subtype}, decoder={decoder}, state={session.PlaybackState}");
                 _videoProbeTimer?.Stop();
