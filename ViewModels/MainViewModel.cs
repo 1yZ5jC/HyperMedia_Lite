@@ -5,6 +5,7 @@ using HyperMedia_Lite.Services;
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Linq;
 using System.Threading.Tasks;
 using Windows.Storage;
@@ -1295,6 +1296,7 @@ namespace HyperMedia_Lite.ViewModels
         private void OnPlaybackItemChanged(object sender, EventArgs e)
         {
             _activeItem = _playback.CurrentItem;
+            WatchTrackThumbnail(_activeItem);
             if (_activeItem != null)
             {
                 _recentPlayed.Remove(_activeItem);
@@ -1333,6 +1335,33 @@ namespace HyperMedia_Lite.ViewModels
             if (_currentNav == NavTarget.Queue)
             {
                 ApplyViews();
+            }
+        }
+
+        private MediaItem _thumbnailWatchItem;
+
+        private void WatchTrackThumbnail(MediaItem item)
+        {
+            if (_thumbnailWatchItem != null)
+            {
+                _thumbnailWatchItem.PropertyChanged -= TrackItem_PropertyChanged;
+            }
+            _thumbnailWatchItem = item;
+            if (_thumbnailWatchItem != null)
+            {
+                _thumbnailWatchItem.PropertyChanged += TrackItem_PropertyChanged;
+            }
+        }
+
+        private void TrackItem_PropertyChanged(object sender, PropertyChangedEventArgs e)
+        {
+            // 内嵌封面是异步加载的，加载完成后要刷新迷你播放器的绑定。
+            if (e.PropertyName == nameof(MediaItem.Thumbnail))
+            {
+                OnPropertyChanged(nameof(TrackThumbnail));
+                OnPropertyChanged(nameof(HasTrackThumbnail));
+                OnPropertyChanged(nameof(ShowTrackInitial));
+                OnPropertyChanged(nameof(TrackFallbackBrush));
             }
         }
 

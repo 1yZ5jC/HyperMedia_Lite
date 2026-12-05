@@ -159,6 +159,8 @@ namespace HyperMedia_Lite
                     }
                     var item = new MediaItem(file, kind.Value);
                     await item.LoadPropertiesAsync();
+                    // 文件关联打开的文件不在库扫描流程里，必须显式加载封面 / 缩略图。
+                    await item.LoadThumbnailAsync();
                     await _viewModel.OpenItemAsync(item);
                 }
             }
