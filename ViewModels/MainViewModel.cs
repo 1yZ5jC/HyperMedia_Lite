@@ -192,6 +192,7 @@ namespace HyperMedia_Lite.ViewModels
         public RelayCommand AddFilesCommand { get; }
         public RelayCommand AddFolderCommand { get; }
         public RelayCommand RefreshCommand { get; }
+        public RelayCommand ClearRecentCommand { get; }
         public RelayCommand ShuffleAllCommand { get; }
         public RelayCommand TogglePlayPauseCommand { get; }
         public RelayCommand NextCommand { get; }
@@ -327,6 +328,7 @@ namespace HyperMedia_Lite.ViewModels
             AddFilesCommand = new RelayCommand(_ => _ = AddFilesAsync());
             AddFolderCommand = new RelayCommand(_ => _ = AddFolderAsync());
             RefreshCommand = new RelayCommand(_ => _ = RefreshAsync());
+            ClearRecentCommand = new RelayCommand(_ => ClearRecentPlayed());
             ShuffleAllCommand = new RelayCommand(_ => ShuffleAll());
             TogglePlayPauseCommand = new RelayCommand(_ => _playback.TogglePlayPause());
             NextCommand = new RelayCommand(_ => _playback.Next());
@@ -564,6 +566,26 @@ namespace HyperMedia_Lite.ViewModels
                 _allItems.Clear();
                 _allItems.AddRange(merged);
 
+                // 把主页缓存产生的占位实例替换为扫描出的真实实例（按路径匹配），
+                // 同时清掉文件已失效的条目，避免卡片停留在无封面的占位状态。
+                for (int i = _recentPlayed.Count - 1; i >= 0; i--)
+                {
+                    var real = merged.FirstOrDefault(m =>
+                        string.Equals(m.Path, _recentPlayed[i].Path, StringComparison.OrdinalIgnoreCase));
+                    if (real != null)
+                    {
+                        _recentPlayed[i] = real;
+                    }
+                    else
+                    {
+                        _recentPlayed.RemoveAt(i);
+                    }
+                }
+                foreach (var item in _recentPlayed.Where(i => !i.HasThumbnail).Take(8).ToList())
+                {
+                    await item.LoadThumbnailAsync();
+                }
+
                 ApplyViews();
             }
             catch (Exception ex)
@@ -676,7 +698,7 @@ namespace HyperMedia_Lite.ViewModels
             SelectedTab = index;
         }
 
-        public async Task OpenItemAsync(MediaItem item)
+        public async Task OpenItemAsync(MediaItem item, bool fromRecent = false)
         {
             if (item == null)
             {
@@ -697,9 +719,19 @@ namespace HyperMedia_Lite.ViewModels
                 return;
             }
 
-            // 文件关联打开的文件可能不在媒体库中，此时只把它们自己作为队列。
-            var queue = _allItems.Where(i => i.Kind == item.Kind).ToList();
-            if (!queue.Contains(item))
+            // 队列范围可配置：从最近播放 / 从媒体库分别控制是否带入库中同类内容。
+            // 文件关联打开的文件不在媒体库中，此时只把它们自己作为队列。
+            bool expand = fromRecent ? PlaybackSettings.ExpandRecent : PlaybackSettings.ExpandLibrary;
+            List<MediaItem> queue;
+            if (expand)
+            {
+                queue = _allItems.Where(i => i.Kind == item.Kind).ToList();
+                if (!queue.Contains(item))
+                {
+                    queue = new List<MediaItem> { item };
+                }
+            }
+            else
             {
                 queue = new List<MediaItem> { item };
             }
@@ -1047,6 +1079,15 @@ namespace HyperMedia_Lite.ViewModels
             SaveHomeCache();
         }
 
+        /// <summary>清空「最近播放」列表（不影响播放统计 / 常听），并同步清理缓存。</summary>
+        public void ClearRecentPlayed()
+        {
+            _recentPlayed.Clear();
+            BuildHomeView();
+            // BuildHomeView 末尾的 SaveHomeCache 会用清空后的列表覆盖缓存。
+            HomeCacheService.Save(HomeCacheService.RecentKey, new List<HomeCacheService.CachedItem>());
+        }
+
         private void NotifyHomeChanged()
         {
             OnPropertyChanged(nameof(HomeStatsText));
@@ -1086,8 +1127,22 @@ namespace HyperMedia_Lite.ViewModels
         private async System.Threading.Tasks.Task FillHomeSectionFromCache(
             ObservableCollection<MediaItem> target, string key)
         {
+            // 同一文件可能在多个区出现，缓存加载必须按路径去重，
+            // 否则重启后最近播放会堆积同一文件的多条记录。
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var cached in HomeCacheService.Load(key))
             {
+                if (string.IsNullOrEmpty(cached.Path) || !seen.Add(cached.Path))
+                {
+                    continue;
+                }
+                // 最近播放已在内存列表里的（其他区加载过）不再重复种入。
+                if (ReferenceEquals(target, HomeRecent)
+                    && _recentPlayed.Any(i => string.Equals(i.Path, cached.Path, StringComparison.OrdinalIgnoreCase)))
+                {
+                    continue;
+                }
+
                 try
                 {
                     var file = await StorageFile.GetFileFromPathAsync(cached.Path);
@@ -1097,10 +1152,12 @@ namespace HyperMedia_Lite.ViewModels
                     if (!string.IsNullOrEmpty(cached.Subtitle)) item.SetCachedSubtitle(cached.Subtitle);
                     item.IsFavorite = _favorites.Contains(cached.Path);
                     PlayStatsService.Apply(item);
+                    // 占位条目必须加载封面，否则打开后播放界面和迷你播放器没有封面。
+                    await item.LoadThumbnailAsync();
                     target.Add(item);
 
                     // 最近播放的缓存项同时种入内存列表，保证扫描后顺序不丢。
-                    if (ReferenceEquals(target, HomeRecent) && !_recentPlayed.Contains(item))
+                    if (ReferenceEquals(target, HomeRecent))
                     {
                         _recentPlayed.Add(item);
                     }

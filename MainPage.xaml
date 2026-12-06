@@ -926,9 +926,18 @@
 
                             <StackPanel x:Name="HomeContent">
                                 <StackPanel>
-                                    <TextBlock Text="最近播放" FontSize="16" FontWeight="SemiBold"
-                                               Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10"/>
-                                    <ListView ItemContainerStyle="{StaticResource HomeCardItemStyle}" ItemsSource="{Binding HomeRecent}" ItemTemplate="{StaticResource HomeCardTemplate}"
+                                    <Grid Margin="0,0,0,10">
+                                        <TextBlock Text="最近播放" FontSize="16" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource TextPrimaryBrush}"/>
+                                        <Button x:Name="ClearRecentButton" Content="清空" FontSize="11" Padding="10,3"
+                                                HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                Background="Transparent" BorderThickness="1"
+                                                BorderBrush="{StaticResource TextSecondaryBrush}"
+                                                Foreground="{StaticResource TextSecondaryBrush}"
+                                                Command="{Binding ClearRecentCommand}"
+                                                AutomationProperties.Name="清空最近播放"/>
+                                    </Grid>
+                                    <ListView x:Name="HomeRecentList" ItemContainerStyle="{StaticResource HomeCardItemStyle}" ItemsSource="{Binding HomeRecent}" ItemTemplate="{StaticResource HomeCardTemplate}"
                                               SelectionMode="None" IsItemClickEnabled="True" ItemClick="HomeMedia_ItemClick"
                                               Visibility="{Binding HasHomeRecent, Converter={StaticResource BoolToVisibility}}">
                                         <ListView.ItemsPanel>

@@ -36,6 +36,8 @@ namespace HyperMedia_Lite
 
             SystemMediaControlsSwitch.IsOn = SystemMediaControlsService.IsEnabledByUser;
             AutoStatsSwitch.IsOn = _viewModel.AutoStatsEnabled;
+            ExpandRecentSwitch.IsOn = PlaybackSettings.ExpandRecent;
+            ExpandLibrarySwitch.IsOn = PlaybackSettings.ExpandLibrary;
 
             CompatibilityText.Text = UwpCompat.HasModernPlayback
                 ? "当前系统支持应用内视频播放（MediaPlayerElement / 播放会话）。"
@@ -92,8 +94,7 @@ namespace HyperMedia_Lite
                 }
             }
 
-            string menuAnim = AnimationSettings.MenuAnimationMode;
-            foreach (var item in MenuAnimationCombo.Items)
+            string menuAnim = AnimationSettings.MenuAnimationMode;            foreach (var item in MenuAnimationCombo.Items)
             {
                 if (item is ComboBoxItem comboItem && comboItem.Tag is string tag && tag == menuAnim)
                 {
@@ -110,6 +111,18 @@ namespace HyperMedia_Lite
                 AnimationSettings.MenuAnimationMode = tag;
                 DebugLog.Write("UI", $"menu animation mode -> {tag}");
             }
+        }
+
+        private void ExpandRecentSwitch_Toggled(object sender, RoutedEventArgs e)
+        {
+            PlaybackSettings.ExpandRecent = ExpandRecentSwitch.IsOn;
+            DebugLog.Write("UI", $"queue expand (recent) -> {ExpandRecentSwitch.IsOn}");
+        }
+
+        private void ExpandLibrarySwitch_Toggled(object sender, RoutedEventArgs e)
+        {
+            PlaybackSettings.ExpandLibrary = ExpandLibrarySwitch.IsOn;
+            DebugLog.Write("UI", $"queue expand (library) -> {ExpandLibrarySwitch.IsOn}");
         }
 
         private void WheelModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

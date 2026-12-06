@@ -1,16 +1,18 @@
 using System;
+using System.Reflection;
 using System.Threading.Tasks;
 using Windows.Foundation.Metadata;
 
 namespace HyperMedia_Lite.Helpers
 {
     /// <summary>
-    /// Windows 10 Mobile 状态栏处理：沉浸模式下隐藏，普通模式显示；
-    /// 标题栏行高需要叠加状态栏遮挡高度，避免顶部 UI 被压住。
+    /// Windows 10 Mobile 状态栏处理：沉浸模式下隐藏，普通模式显示。
+    /// StatusBar 类型只在 Mobile 扩展里，编译期不可直接引用，这里全部走反射。
     /// </summary>
     public static class MobileStatusBar
     {
         private static bool? _present;
+        private static bool _hidden;
 
         /// <summary>StatusBar 仅存在于 Windows 10 Mobile 上。</summary>
         public static bool IsPresent
@@ -31,10 +33,13 @@ namespace HyperMedia_Lite.Helpers
             get
             {
                 if (!IsPresent) return 0;
+                var bar = GetStatusBar();
+                if (bar == null) return 0;
                 try
                 {
-                    var bar = Windows.UI.ViewManagement.StatusBar.GetForCurrentView();
-                    return bar != null ? bar.OccludedRect.Height : 0;
+                    var prop = bar.GetType().GetRuntimeProperty("OccludedRect");
+                    var rect = (Windows.Foundation.Rect)prop?.GetValue(bar);
+                    return rect.Height;
                 }
                 catch { return 0; }
             }
@@ -44,20 +49,42 @@ namespace HyperMedia_Lite.Helpers
         public static async Task ApplyAsync(bool immersive)
         {
             if (!IsPresent) return;
+            if (immersive && _hidden) return;
+            if (!immersive && !_hidden) return;
+
+            var bar = GetStatusBar();
+            if (bar == null) return;
             try
             {
-                var bar = Windows.UI.ViewManagement.StatusBar.GetForCurrentView();
-                if (bar == null) return;
-                if (immersive)
+                var name = immersive ? "HideAsync" : "ShowAsync";
+                var method = bar.GetType().GetRuntimeMethod(name, Type.EmptyTypes);
+                if (method != null)
                 {
-                    if (bar.OccludedRect.Height > 0) await bar.HideAsync();
-                }
-                else
-                {
-                    if (bar.OccludedRect.Height <= 0) await bar.ShowAsync();
+                    await (Task)method.Invoke(bar, null);
+                    _hidden = immersive;
                 }
             }
             catch { }
+        }
+
+        /// <summary>反射获取 StatusBar 实例；类型被转发到 Windows 投影程序集。</summary>
+        private static object GetStatusBar()
+        {
+            try
+            {
+                var type = Type.GetType(
+                    "Windows.UI.ViewManagement.StatusBar, Windows, ContentType=WindowsRuntime, " +
+                    "Version=255.255.255.255, Culture=neutral, PublicKeyToken=null");
+                if (type == null)
+                {
+                    var asm = typeof(Windows.UI.ViewManagement.ApplicationView).GetTypeInfo().Assembly;
+                    type = asm.GetType("Windows.UI.ViewManagement.StatusBar");
+                }
+                if (type == null) return null;
+                var method = type.GetMethod("GetForCurrentView", Type.EmptyTypes);
+                return method?.Invoke(null, null);
+            }
+            catch { return null; }
         }
     }
 }

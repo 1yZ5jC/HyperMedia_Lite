@@ -125,10 +125,14 @@ namespace HyperMedia_Lite
             SyncMultiSelectControls();
 
             // 从音乐信息页返回时恢复播放浮层。
+            // MainPage 未被缓存，重建后必须重新按当前曲目切换音频/视频面板，
+            // 否则 AudioPanel 保持 Collapsed，歌词和封面全部消失。
             if (App.ReturnToPlayer)
             {
                 App.ReturnToPlayer = false;
                 PlayerOverlay.Visibility = Visibility.Visible;
+                UpdateVideoSurfaceMode(_viewModel.CurrentTrack);
+                UpdateNowPlayingArtScale();
                 UpdateTitleBarAppearance();
             }
 
@@ -192,7 +196,7 @@ namespace HyperMedia_Lite
             // 队列自动换曲 / 播放列表点播时同步视频画面与音乐面板。
             _playback.ItemChanged += OnPlaybackItemSurfaceChanged;
             // Mobile 硬件返回键：依次关闭覆盖层而不是退出应用。
-            Windows.UI.ViewManagement.SystemNavigationManager.GetForCurrentView().BackRequested += OnBackRequested;
+            Windows.UI.Core.SystemNavigationManager.GetForCurrentView().BackRequested += OnBackRequested;
             Window.Current.CoreWindow.KeyDown += CoreWindow_KeyDown;
             Window.Current.CoreWindow.Activated += CoreWindow_Activated;
             Window.Current.SizeChanged += OnWindowSizeChanged;
@@ -204,7 +208,7 @@ namespace HyperMedia_Lite
             _viewModel.PlayerRequested -= OnPlayerRequested;
             _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
             _playback.ItemChanged -= OnPlaybackItemSurfaceChanged;
-            Windows.UI.ViewManagement.SystemNavigationManager.GetForCurrentView().BackRequested -= OnBackRequested;
+            Windows.UI.Core.SystemNavigationManager.GetForCurrentView().BackRequested -= OnBackRequested;
             Window.Current.CoreWindow.KeyDown -= CoreWindow_KeyDown;
             Window.Current.CoreWindow.Activated -= CoreWindow_Activated;
             Window.Current.SizeChanged -= OnWindowSizeChanged;
@@ -1257,7 +1261,9 @@ namespace HyperMedia_Lite
         {
             if (e.ClickedItem is MediaItem item)
             {
-                _ = _viewModel.OpenItemAsync(item);
+                // 最近播放区的点击走独立的队列范围开关，其余区按媒体库规则。
+                bool fromRecent = ReferenceEquals(sender, HomeRecentList);
+                _ = _viewModel.OpenItemAsync(item, fromRecent);
             }
         }
 
