@@ -150,6 +150,17 @@ namespace HyperMedia_Lite.Models
 
         public string Initial => string.IsNullOrEmpty(Title) ? "?" : Title.Substring(0, 1);
 
+        /// <summary>主页缓存占位：直接写入标题 / 副标题，跳过逐文件元数据读取。</summary>
+        public void SetCachedTitle(string title)
+        {
+            if (!string.IsNullOrEmpty(title)) Title = title;
+        }
+
+        public void SetCachedSubtitle(string subtitle)
+        {
+            if (!string.IsNullOrEmpty(subtitle)) Subtitle = subtitle;
+        }
+
         public MediaItem(StorageFile file, MediaKind kind)
         {
             File = file ?? throw new ArgumentNullException(nameof(file));

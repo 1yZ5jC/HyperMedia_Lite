@@ -499,6 +499,8 @@ namespace HyperMedia_Lite.ViewModels
             _isInitialized = true;
             await _playlists.LoadAsync();
             await RefreshPlaylistsAsync();
+            // 先用本地缓存渲染主页，扫描完成后再替换为真实数据。
+            await LoadHomeCacheAsync();
             await RefreshAsync();
             // 启动后停留主页，不再强制跳到音乐的专辑页。
             Select(NavTarget.Home);
@@ -1041,11 +1043,73 @@ namespace HyperMedia_Lite.ViewModels
                 .OrderByDescending(i => i.File == null ? DateTimeOffset.MinValue : i.File.DateCreated)
                 .Take(8)) HomeNew.Add(item);
 
+            NotifyHomeChanged();
+            SaveHomeCache();
+        }
+
+        private void NotifyHomeChanged()
+        {
             OnPropertyChanged(nameof(HomeStatsText));
             OnPropertyChanged(nameof(HasHomeRecent));
             OnPropertyChanged(nameof(HasHomeTop));
             OnPropertyChanged(nameof(HasHomeFavorites));
             OnPropertyChanged(nameof(HasHomeNew));
+        }
+
+        /// <summary>把当前主页四区快照写入本地缓存，供下次启动立即渲染。</summary>
+        private void SaveHomeCache()
+        {
+            HomeCacheService.Save(HomeCacheService.RecentKey,
+                HomeRecent.Select(i => new HomeCacheService.CachedItem
+                { Path = i.Path, Kind = (int)i.Kind, Title = i.Title, Subtitle = i.Subtitle }));
+            HomeCacheService.Save(HomeCacheService.TopKey,
+                HomeTop.Select(i => new HomeCacheService.CachedItem
+                { Path = i.Path, Kind = (int)i.Kind, Title = i.Title, Subtitle = i.Subtitle }));
+            HomeCacheService.Save(HomeCacheService.FavKey,
+                HomeFavorites.Select(i => new HomeCacheService.CachedItem
+                { Path = i.Path, Kind = (int)i.Kind, Title = i.Title, Subtitle = i.Subtitle }));
+            HomeCacheService.Save(HomeCacheService.NewKey,
+                HomeNew.Select(i => new HomeCacheService.CachedItem
+                { Path = i.Path, Kind = (int)i.Kind, Title = i.Title, Subtitle = i.Subtitle }));
+        }
+
+        /// <summary>启动时先用缓存占位渲染主页，避免等待媒体库扫描。</summary>
+        private async System.Threading.Tasks.Task LoadHomeCacheAsync()
+        {
+            await FillHomeSectionFromCache(HomeRecent, HomeCacheService.RecentKey);
+            await FillHomeSectionFromCache(HomeTop, HomeCacheService.TopKey);
+            await FillHomeSectionFromCache(HomeFavorites, HomeCacheService.FavKey);
+            await FillHomeSectionFromCache(HomeNew, HomeCacheService.NewKey);
+            NotifyHomeChanged();
+        }
+
+        private async System.Threading.Tasks.Task FillHomeSectionFromCache(
+            ObservableCollection<MediaItem> target, string key)
+        {
+            foreach (var cached in HomeCacheService.Load(key))
+            {
+                try
+                {
+                    var file = await StorageFile.GetFileFromPathAsync(cached.Path);
+                    var kind = LibraryService.GetKind(file.FileType) ?? (MediaKind)cached.Kind;
+                    var item = new MediaItem(file, kind);
+                    if (!string.IsNullOrEmpty(cached.Title)) item.SetCachedTitle(cached.Title);
+                    if (!string.IsNullOrEmpty(cached.Subtitle)) item.SetCachedSubtitle(cached.Subtitle);
+                    item.IsFavorite = _favorites.Contains(cached.Path);
+                    PlayStatsService.Apply(item);
+                    target.Add(item);
+
+                    // 最近播放的缓存项同时种入内存列表，保证扫描后顺序不丢。
+                    if (ReferenceEquals(target, HomeRecent) && !_recentPlayed.Contains(item))
+                    {
+                        _recentPlayed.Add(item);
+                    }
+                }
+                catch
+                {
+                    // 文件被移动 / 删除：跳过该缓存条目。
+                }
+            }
         }
 
         private void BuildMusicViews()
