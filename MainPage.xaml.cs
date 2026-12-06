@@ -79,6 +79,15 @@ namespace HyperMedia_Lite
             _viewModel.IsCompact = Window.Current.Bounds.Width < 641;
             _viewModel.UpdateHomeLayoutWidth(Window.Current.Bounds.Width);
 
+            // Mobile：隐藏桌面专属功能入口。
+            if (UwpCompat.IsMobile)
+            {
+                DesktopLyricsButton.Visibility = Visibility.Collapsed;
+                PictureInPictureButton.Visibility = Visibility.Collapsed;
+                PhotoPrintButton.Visibility = Visibility.Collapsed;
+                SetWallpaperMenuItem.Visibility = Visibility.Collapsed;
+            }
+
             // 触摸/鼠标左右滑动翻页（放大后滑动仍为平移画面）。
             PhotoViewer.SwipeNextRequested += (s, args) => PhotoNext_Click(this, new RoutedEventArgs());
             PhotoViewer.SwipePreviousRequested += (s, args) => PhotoPrevious_Click(this, new RoutedEventArgs());
@@ -123,16 +132,21 @@ namespace HyperMedia_Lite
                 UpdateTitleBarAppearance();
             }
 
-            // 从编辑页返回时恢复图片查看器（缓存复用时 Loaded 不会再触发）。
+            // 从编辑页返回：从查看页进入的恢复灯箱；从图片网格进入的只回到网格。
             if (App.PhotoToRestore != null)
             {
                 var item = App.PhotoToRestore;
                 App.PhotoToRestore = null;
+                bool returnToViewer = App.EditReturnToViewer;
+                App.EditReturnToViewer = false;
                 if (!_viewModel.CurrentItems.Any(i => i == item))
                 {
                     _viewModel.Select(NavTarget.Photos);
                 }
-                OnPhotoRequested(this, item);
+                if (returnToViewer)
+                {
+                    OnPhotoRequested(this, item);
+                }
             }
 
             // 文件关联启动：打开传入的媒体文件。
@@ -177,6 +191,8 @@ namespace HyperMedia_Lite
             _viewModel.PropertyChanged += ViewModel_PropertyChanged;
             // 队列自动换曲 / 播放列表点播时同步视频画面与音乐面板。
             _playback.ItemChanged += OnPlaybackItemSurfaceChanged;
+            // Mobile 硬件返回键：依次关闭覆盖层而不是退出应用。
+            Windows.UI.ViewManagement.SystemNavigationManager.GetForCurrentView().BackRequested += OnBackRequested;
             Window.Current.CoreWindow.KeyDown += CoreWindow_KeyDown;
             Window.Current.CoreWindow.Activated += CoreWindow_Activated;
             Window.Current.SizeChanged += OnWindowSizeChanged;
@@ -188,6 +204,7 @@ namespace HyperMedia_Lite
             _viewModel.PlayerRequested -= OnPlayerRequested;
             _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
             _playback.ItemChanged -= OnPlaybackItemSurfaceChanged;
+            Windows.UI.ViewManagement.SystemNavigationManager.GetForCurrentView().BackRequested -= OnBackRequested;
             Window.Current.CoreWindow.KeyDown -= CoreWindow_KeyDown;
             Window.Current.CoreWindow.Activated -= CoreWindow_Activated;
             Window.Current.SizeChanged -= OnWindowSizeChanged;
@@ -684,6 +701,37 @@ namespace HyperMedia_Lite
             UpdateVideoSurfaceMode(_playback.CurrentItem);
         }
 
+        /// <summary>Mobile 硬件返回键：按优先级关闭覆盖层，避免直接退出应用。</summary>
+        private void OnBackRequested(object sender, Windows.UI.Core.BackRequestedEventArgs e)
+        {
+            if (LyricPickerOverlay.Visibility == Visibility.Visible)
+            {
+                LyricPickerService.RequestCancel();
+                e.Handled = true;
+                return;
+            }
+            if (PhotoOverlay.Visibility == Visibility.Visible)
+            {
+                PhotoOverlay.Visibility = Visibility.Collapsed;
+                UpdateTitleBarAppearance();
+                e.Handled = true;
+                return;
+            }
+            if (PlayerOverlay.Visibility == Visibility.Visible)
+            {
+                _videoIdleTimer?.Stop();
+                PlayerOverlay.Visibility = Visibility.Collapsed;
+                UpdateTitleBarAppearance();
+                e.Handled = true;
+                return;
+            }
+            if (MenuOverlay.Visibility == Visibility.Visible)
+            {
+                CloseMenu();
+                e.Handled = true;
+            }
+        }
+
         private void UpdateVideoSurfaceMode(MediaItem item)
         {
             bool isVideo = item != null && item.Kind == MediaKind.Video;
@@ -996,6 +1044,7 @@ namespace HyperMedia_Lite
                 // 只在真正的窗口全屏模式（播放页/灯箱的放大按钮）隐藏自绘标题栏；
                 // 普通的播放覆盖层不是全屏，标题栏必须保留。
                 ImmersiveTitleBar.Apply(AppTitleBar, TitleBarRow);
+                _ = MobileStatusBar.ApplyAsync(immersive);
             }
             catch { }
         }
@@ -1291,6 +1340,7 @@ namespace HyperMedia_Lite
             var item = ContextItem(sender);
             if (item == null) return;
             App.PhotoToRestore = item;
+            App.EditReturnToViewer = false;
             Frame.Navigate(typeof(EditPage), item);
         }
 
@@ -1666,6 +1716,7 @@ namespace HyperMedia_Lite
             }
             StopSlideShow();
             App.PhotoToRestore = _photoItems[_photoIndex];
+            App.EditReturnToViewer = true;
             Frame.Navigate(typeof(EditPage), App.PhotoToRestore);
         }
 

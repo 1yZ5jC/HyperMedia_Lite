@@ -214,10 +214,22 @@ namespace HyperMedia_Lite
         {
             base.OnNavigatedTo(e);
             ImmersiveTitleBar.Apply(AppTitleBar, TitleBarRow);
+            // Mobile 硬件返回键：返回主页。
+            SystemNavigationManager.GetForCurrentView().BackRequested += Page_BackRequested;
+        }
+
+        private void Page_BackRequested(object sender, BackRequestedEventArgs e)
+        {
+            e.Handled = true;
+            if (Frame.CanGoBack)
+            {
+                Frame.GoBack();
+            }
         }
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
+            SystemNavigationManager.GetForCurrentView().BackRequested -= Page_BackRequested;
             ImmersiveTitleBar.Detach();
             ImmersiveTitleBar.Apply(AppTitleBar, TitleBarRow);
             base.OnNavigatedFrom(e);            Window.Current.CoreWindow.Activated -= CoreWindow_Activated;

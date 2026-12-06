@@ -18,6 +18,14 @@ namespace HyperMedia_Lite.Services
         /// <summary>由 MainPage 提供，控制覆盖层的显示与隐藏。</summary>
         public static Action<bool> OverlayVisibilityChanged { get; set; }
 
+        /// <summary>请求取消当前选词会话（例如 Mobile 硬件返回键），由 LyricPickerPage 订阅。</summary>
+        public static event Action CancelRequested;
+
+        public static void RequestCancel()
+        {
+            CancelRequested?.Invoke();
+        }
+
         public static async Task<LyricCandidate> PickAsync(
             List<LyricCandidate> candidates, string artist = null, string title = null, string album = null)
         {

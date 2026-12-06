@@ -34,6 +34,18 @@ namespace HyperMedia_Lite.Helpers
                 return;
             }
 
+            // Mobile 没有标题栏概念：标题文本整体隐藏，
+            // 行高仅保留状态栏遮挡高度，防止顶部内容被状态栏压住。
+            if (UwpCompat.IsMobile)
+            {
+                titleBar.Visibility = Visibility.Collapsed;
+                if (row != null)
+                {
+                    row.Height = new GridLength(MobileStatusBar.OccludedHeight);
+                }
+                return;
+            }
+
             bool fullscreen = IsWindowFullScreen;
             titleBar.Visibility = fullscreen ? Visibility.Collapsed : Visibility.Visible;
             if (row != null)

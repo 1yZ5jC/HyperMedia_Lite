@@ -11,7 +11,11 @@ namespace HyperMedia_Lite.Services
     /// <summary>图片异步解码与缩略图 LRU 缓存，参考 HyperViewer 的 ImageLoaderService。</summary>
     public static class ImageLoaderService
     {
-        private const int ThumbCacheMax = 512;
+        // Mobile 内存受限：缩略图缓存与 4K 解码上限按设备族收缩。
+        private static readonly bool IsMobile =
+            Windows.Foundation.Metadata.ApiInformation.IsTypePresent("Windows.UI.ViewManagement.StatusBar");
+
+        private static int ThumbCacheMax => IsMobile ? 128 : 512;
         private static readonly Dictionary<string, BitmapImage> ThumbCache = new Dictionary<string, BitmapImage>();
         private static readonly List<string> ThumbOrder = new List<string>();
         private static readonly object CacheLock = new object();
@@ -79,9 +83,10 @@ namespace HyperMedia_Lite.Services
                 {
                     var image = new BitmapImage();
                     bool isGif = string.Equals(item.File.FileType, ".gif", StringComparison.OrdinalIgnoreCase);
-                    if (!isGif && item.PixelWidth > 4096)
+                    int decodeLimit = IsMobile ? 2048 : 4096;
+                    if (!isGif && item.PixelWidth > decodeLimit)
                     {
-                        image.DecodePixelWidth = 4096;
+                        image.DecodePixelWidth = decodeLimit;
                         image.DecodePixelType = DecodePixelType.Logical;
                     }
                     await image.SetSourceAsync(stream);

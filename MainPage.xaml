@@ -33,7 +33,7 @@
                             Visibility="{Binding Kind, Converter={StaticResource MediaKindToVisibility}, ConverterParameter=Audio}"/>
             <MenuFlyoutItem Text="编辑图片" Click="ContextEditPhoto_Click"
                             Visibility="{Binding Kind, Converter={StaticResource MediaKindToVisibility}, ConverterParameter=Photo}"/>
-            <MenuFlyoutItem Text="设为壁纸" Click="SetWallpaper_Click"
+            <MenuFlyoutItem x:Name="SetWallpaperMenuItem" Text="设为壁纸" Click="SetWallpaper_Click"
                             Visibility="{Binding Kind, Converter={StaticResource MediaKindToVisibility}, ConverterParameter=Photo}"/>
             <MenuFlyoutItem Text="设为磁贴轮播" Click="ContextTile_Click"
                             Visibility="{Binding Kind, Converter={StaticResource MediaKindToVisibility}, ConverterParameter=Photo}"/>
@@ -1528,7 +1528,7 @@
                             AutomationProperties.Name="选词">
                         <FontIcon Glyph="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="15" Foreground="White"/>
                     </Button>
-                    <Button Style="{StaticResource OverlayIconButtonStyle}" Width="40" Height="36"
+                    <Button x:Name="DesktopLyricsButton" Style="{StaticResource OverlayIconButtonStyle}" Width="40" Height="36"
                             ToolTipService.ToolTip="桌面歌词" Command="{Binding ToggleDesktopLyricsCommand}"
                             Visibility="{Binding IsCurrentVideo, ConverterParameter=Invert, Converter={StaticResource BoolToVisibility}}"
                             AutomationProperties.Name="桌面歌词">
@@ -1541,7 +1541,7 @@
                             AutomationProperties.Name="字幕">
                         <FontIcon Glyph="&#xE8BA;" FontFamily="Segoe MDL2 Assets" FontSize="15" Foreground="White"/>
                     </Button>
-                    <Button Style="{StaticResource OverlayIconButtonStyle}" Width="40" Height="36"
+                    <Button x:Name="PictureInPictureButton" Style="{StaticResource OverlayIconButtonStyle}" Width="40" Height="36"
                             ToolTipService.ToolTip="画中画" Click="PictureInPicture_Click"
                             Visibility="{Binding IsCurrentVideo, Converter={StaticResource BoolToVisibility}}"
                             AutomationProperties.Name="画中画">

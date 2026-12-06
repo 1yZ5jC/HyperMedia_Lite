@@ -29,5 +29,12 @@ namespace HyperMedia_Lite.Helpers
 
         public static bool HasMediaPlayerElement =>
             HasContractV2 && ApiInformation.IsTypePresent("Windows.UI.Xaml.Controls.MediaPlayerElement");
+
+        /// <summary>
+        /// Windows 10 Mobile 设备族判定：StatusBar 仅存在于 Mobile 上。
+        /// 用于隐藏桌面专属功能（壁纸 / 打印 / 桌面歌词 / 画中画）。
+        /// </summary>
+        public static bool IsMobile =>
+            ApiInformation.IsTypePresent("Windows.UI.ViewManagement.StatusBar");
     }
 }

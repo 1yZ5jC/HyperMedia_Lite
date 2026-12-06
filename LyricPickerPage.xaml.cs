@@ -25,6 +25,12 @@ namespace HyperMedia_Lite
         public LyricPickerPage()
         {
             InitializeComponent();
+            LyricPickerService.CancelRequested += OnCancelRequested;
+        }
+
+        private void OnCancelRequested()
+        {
+            Complete(null);
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
@@ -146,6 +152,7 @@ namespace HyperMedia_Lite
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
+            LyricPickerService.CancelRequested -= OnCancelRequested;
             // 页面被替换时等同于取消，避免回调悬挂。
             Complete(null);
             base.OnNavigatedFrom(e);

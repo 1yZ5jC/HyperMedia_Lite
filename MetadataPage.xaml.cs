@@ -33,9 +33,19 @@ namespace HyperMedia_Lite
             Helpers.ImmersiveTitleBar.Attach(this, AppTitleBar, TitleBarRow);
         }
 
-              protected override void OnNavigatedFrom(NavigationEventArgs e)
+        private void Page_BackRequested(object sender, BackRequestedEventArgs e)
+        {
+            e.Handled = true;
+            if (Frame.CanGoBack)
+            {
+                Frame.GoBack();
+            }
+        }
+
+        protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
             Window.Current.CoreWindow.Activated -= CoreWindow_Activated;
+            SystemNavigationManager.GetForCurrentView().BackRequested -= Page_BackRequested;
             Helpers.ImmersiveTitleBar.Detach();
             Helpers.ImmersiveTitleBar.Apply(AppTitleBar, TitleBarRow);
             base.OnNavigatedFrom(e);
@@ -66,6 +76,8 @@ namespace HyperMedia_Lite
         {
             base.OnNavigatedTo(e);
             Helpers.ImmersiveTitleBar.Apply(AppTitleBar, TitleBarRow);
+            // Mobile 硬件返回键：放弃修改返回上一页。
+            SystemNavigationManager.GetForCurrentView().BackRequested += Page_BackRequested;
             _item = e.Parameter as MediaItem;
             if (_item == null || _item.File == null)
             {

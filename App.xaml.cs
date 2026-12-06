@@ -23,6 +23,9 @@ namespace HyperMedia_Lite
         /// <summary>从编辑器返回时需要恢复的图片灯箱项。</summary>
         public static Models.MediaItem PhotoToRestore { get; set; }
 
+        /// <summary>进入编辑页的来源：true=图片查看页（返回时恢复灯箱），false=媒体库网格（返回时留在图片网格）。</summary>
+        public static bool EditReturnToViewer { get; set; }
+
         /// <summary>从音乐信息编辑器返回时是否需要恢复播放浮层。</summary>
         public static bool ReturnToPlayer { get; set; }
 
