@@ -175,6 +175,8 @@ namespace HyperMedia_Lite
             _viewModel.PhotoRequested += OnPhotoRequested;
             _viewModel.PlayerRequested += OnPlayerRequested;
             _viewModel.PropertyChanged += ViewModel_PropertyChanged;
+            // 队列自动换曲 / 播放列表点播时同步视频画面与音乐面板。
+            _playback.ItemChanged += OnPlaybackItemSurfaceChanged;
             Window.Current.CoreWindow.KeyDown += CoreWindow_KeyDown;
             Window.Current.CoreWindow.Activated += CoreWindow_Activated;
             Window.Current.SizeChanged += OnWindowSizeChanged;
@@ -185,6 +187,7 @@ namespace HyperMedia_Lite
             _viewModel.PhotoRequested -= OnPhotoRequested;
             _viewModel.PlayerRequested -= OnPlayerRequested;
             _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
+            _playback.ItemChanged -= OnPlaybackItemSurfaceChanged;
             Window.Current.CoreWindow.KeyDown -= CoreWindow_KeyDown;
             Window.Current.CoreWindow.Activated -= CoreWindow_Activated;
             Window.Current.SizeChanged -= OnWindowSizeChanged;
@@ -672,6 +675,30 @@ namespace HyperMedia_Lite
             DebugLog.WriteAlways("VIDEO", "video surface: MediaElement fallback (ForceVideoBackend=true)");
         }
 
+        /// <summary>
+        /// 按当前播放项切换视频画面 / 音乐面板的可见性。
+        /// 队列自动换曲和播放列表点播都必须调用，否则视频会用音乐播放器形式播放。
+        /// </summary>
+        private void OnPlaybackItemSurfaceChanged(object sender, EventArgs e)
+        {
+            UpdateVideoSurfaceMode(_playback.CurrentItem);
+        }
+
+        private void UpdateVideoSurfaceMode(MediaItem item)
+        {
+            bool isVideo = item != null && item.Kind == MediaKind.Video;
+
+            if (_videoElement != null)
+            {
+                _videoElement.Visibility = isVideo ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (_legacyVideoElement != null)
+            {
+                _legacyVideoElement.Visibility = isVideo ? Visibility.Visible : Visibility.Collapsed;
+            }
+            AudioPanel.Visibility = isVideo ? Visibility.Collapsed : Visibility.Visible;
+        }
+
         private void OnPlayerRequested(object sender, MediaItem item)
         {
             bool isVideo = item != null && item.Kind == MediaKind.Video;
@@ -688,15 +715,7 @@ namespace HyperMedia_Lite
                 return;
             }
 
-            if (_videoElement != null)
-            {
-                _videoElement.Visibility = isVideo ? Visibility.Visible : Visibility.Collapsed;
-            }
-            if (_legacyVideoElement != null)
-            {
-                _legacyVideoElement.Visibility = isVideo ? Visibility.Visible : Visibility.Collapsed;
-            }
-            AudioPanel.Visibility = isVideo ? Visibility.Collapsed : Visibility.Visible;
+            UpdateVideoSurfaceMode(item);
             PlayerOverlay.Visibility = Visibility.Visible;
             UpdateNowPlayingArtScale();
             ApplyVideoStretch();
