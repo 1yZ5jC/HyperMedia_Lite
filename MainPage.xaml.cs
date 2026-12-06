@@ -698,6 +698,7 @@ namespace HyperMedia_Lite
             }
             AudioPanel.Visibility = isVideo ? Visibility.Collapsed : Visibility.Visible;
             PlayerOverlay.Visibility = Visibility.Visible;
+            UpdateNowPlayingArtScale();
             ApplyVideoStretch();
             UpdateTitleBarAppearance();
 
@@ -984,7 +985,29 @@ namespace HyperMedia_Lite
         {
             _viewModel.IsCompact = Window.Current.Bounds.Width < 641;
             _viewModel.UpdateHomeLayoutWidth(Window.Current.Bounds.Width);
+            UpdateNowPlayingArtScale();
             UpdateLyricHighlight();
+        }
+
+        /// <summary>
+        /// 窗口高度不足时按可用空间缩小正在播放页的封面 + 文案块，
+        /// 避免 280px 固定封面遮挡歌名、乐队与副标题。
+        /// </summary>
+        private void UpdateNowPlayingArtScale()
+        {
+            if (NowPlayingArtViewbox == null)
+            {
+                return;
+            }
+
+            try
+            {
+                double windowHeight = Window.Current.Bounds.Height;
+                // AudioPanel 可用高度 = 窗口 - 标题栏(32) - 上边距(72) - 底部控制区(150)，再留 24px 呼吸空间。
+                double available = windowHeight - 32 - 72 - 150 - 24;
+                NowPlayingArtViewbox.MaxHeight = Math.Max(200, available);
+            }
+            catch { }
         }
 
         private ListView ActiveLyricList =>

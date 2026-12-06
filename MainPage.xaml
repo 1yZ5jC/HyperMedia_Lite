@@ -1338,8 +1338,10 @@
                         <ColumnDefinition Width="*" MinWidth="0"/>
                         <ColumnDefinition Width="*" MaxWidth="100" MinWidth="0"/>
                     </Grid.ColumnDefinitions>
-                    <StackPanel x:Name="NowPlayingArt" Grid.Column="1" VerticalAlignment="Center"
-                                Margin="0,0,48,0" MaxWidth="320">
+                    <Viewbox x:Name="NowPlayingArtViewbox" Grid.Column="1" Stretch="Uniform"
+                             MaxWidth="320" MaxHeight="380" Margin="0,0,48,0"
+                             HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <StackPanel x:Name="NowPlayingArt" MaxWidth="320">
                         <Border x:Name="NowPlayingCover" Width="280" Height="280"
                                 Background="{Binding TrackFallbackBrush}" HorizontalAlignment="Center">
                             <Grid>
@@ -1359,6 +1361,7 @@
                         <TextBlock x:Name="NowPlayingSubtitle" Text="{Binding TrackSubtitle}" FontSize="13"
                                    Foreground="#CCFFFFFF" HorizontalAlignment="Center" Margin="0,5,0,0"/>
                     </StackPanel>
+                    </Viewbox>
                     <Grid Grid.Column="2" MaxWidth="600" MinWidth="0"
                           HorizontalAlignment="Stretch" VerticalAlignment="Center">
                         <ListView x:Name="WideLyricList" ItemsSource="{Binding Lyrics}"
