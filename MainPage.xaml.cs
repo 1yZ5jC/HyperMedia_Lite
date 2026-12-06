@@ -1844,8 +1844,12 @@ namespace HyperMedia_Lite
                 {
                     double max = Math.Max(0, viewer.ExtentWidth - viewer.ViewportWidth);
                     double before = viewer.HorizontalOffset;
-                    viewer.ChangeView(Math.Max(0, Math.Min(max, before - dx)), null, null);
-                    DebugLog.Write("TOUCH", $"Filmstrip overlay scroll {before:F0} -> {viewer.HorizontalOffset:F0}");
+                    // 触摸屏拖动 = 内容跟手（手指右移 → 胶卷右移，向前翻）；
+                    // 触摸板双指平移 = 滚动语义（手指右移 → 视图向右推进，查看更后面的照片）。
+                    bool isTouch = e.PointerDeviceType == Windows.Devices.Input.PointerDeviceType.Touch;
+                    double delta = isTouch ? -dx : dx;
+                    viewer.ChangeView(Math.Max(0, Math.Min(max, before + delta)), null, null);
+                    DebugLog.Write("TOUCH", $"Filmstrip overlay scroll {before:F0} -> {viewer.HorizontalOffset:F0} (delta={delta:F0}, touch={isTouch})");
                     _stripOverlaySwiped = true;
                 }
             }
