@@ -44,6 +44,8 @@ namespace HyperMedia_Lite
         private int _photoLoadId;
         private DispatcherTimer _slideTimer;
         private DispatcherTimer _videoProbeTimer;
+        private Windows.System.Display.DisplayRequest _displayRequest;
+        private bool _displayActive;
         private FrameworkElement _videoElement;
         private MediaElement _legacyVideoElement;
         private MediaItem _externalVideoItem;
@@ -195,6 +197,8 @@ namespace HyperMedia_Lite
             _viewModel.PropertyChanged += ViewModel_PropertyChanged;
             // 队列自动换曲 / 播放列表点播时同步视频画面与音乐面板。
             _playback.ItemChanged += OnPlaybackItemSurfaceChanged;
+            // 播放状态变化时决定是否保持屏幕常亮（视频 / 幻灯片）。
+            _playback.StateChanged += OnPlaybackStateChangedForDisplay;
             // Mobile 硬件返回键：依次关闭覆盖层而不是退出应用。
             Windows.UI.Core.SystemNavigationManager.GetForCurrentView().BackRequested += OnBackRequested;
             Window.Current.CoreWindow.KeyDown += CoreWindow_KeyDown;
@@ -208,6 +212,7 @@ namespace HyperMedia_Lite
             _viewModel.PlayerRequested -= OnPlayerRequested;
             _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
             _playback.ItemChanged -= OnPlaybackItemSurfaceChanged;
+            _playback.StateChanged -= OnPlaybackStateChangedForDisplay;
             Windows.UI.Core.SystemNavigationManager.GetForCurrentView().BackRequested -= OnBackRequested;
             Window.Current.CoreWindow.KeyDown -= CoreWindow_KeyDown;
             Window.Current.CoreWindow.Activated -= CoreWindow_Activated;
@@ -224,6 +229,10 @@ namespace HyperMedia_Lite
             _viewModel.IsMultiSelect = false;
             _viewModel.IsQueueMultiSelect = false;
             _viewModel.IsPlaylistMultiSelect = false;
+
+            // 离开主页后不再保持屏幕常亮（后台音频不受影响）。
+            _slideRunning = false;
+            UpdateDisplayRequest();
             base.OnNavigatedFrom(e);
         }
 
@@ -377,6 +386,7 @@ namespace HyperMedia_Lite
             {
                 PlayerOverlay.Visibility = Visibility.Collapsed;
                 UpdateTitleBarAppearance();
+                UpdateDisplayRequest();
             }
             else if (PhotoOverlay.Visibility == Visibility.Visible)
             {
@@ -705,6 +715,12 @@ namespace HyperMedia_Lite
             UpdateVideoSurfaceMode(_playback.CurrentItem);
         }
 
+        private void OnPlaybackStateChangedForDisplay(object sender, EventArgs e)
+        {
+            // StateChanged 可能来自非 UI 线程，DisplayRequest 调用切回 UI 线程。
+            var ignored = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Normal, UpdateDisplayRequest);
+        }
+
         /// <summary>Mobile 硬件返回键：按优先级关闭覆盖层，避免直接退出应用。</summary>
         private void OnBackRequested(object sender, Windows.UI.Core.BackRequestedEventArgs e)
         {
@@ -751,6 +767,35 @@ namespace HyperMedia_Lite
             AudioPanel.Visibility = isVideo ? Visibility.Collapsed : Visibility.Visible;
         }
 
+        /// <summary>
+        /// 视频播放 / 幻灯片放映期间保持屏幕常亮（抑制息屏和屏保），停止后释放。
+        /// </summary>
+        private void UpdateDisplayRequest()
+        {
+            // 播放页可见且正在播放（音频 / 视频）或幻灯片放映时保持屏幕常亮。
+            bool keepOn = _slideRunning
+                || (PlayerOverlay.Visibility == Visibility.Visible && _playback.IsPlaying);
+
+            try
+            {
+                if (keepOn && !_displayActive)
+                {
+                    if (_displayRequest == null)
+                    {
+                        _displayRequest = new Windows.System.Display.DisplayRequest();
+                    }
+                    _displayRequest.RequestActive();
+                    _displayActive = true;
+                }
+                else if (!keepOn && _displayActive)
+                {
+                    _displayRequest?.RequestRelease();
+                    _displayActive = false;
+                }
+            }
+            catch { }
+        }
+
         private void OnPlayerRequested(object sender, MediaItem item)
         {
             bool isVideo = item != null && item.Kind == MediaKind.Video;
@@ -770,6 +815,7 @@ namespace HyperMedia_Lite
             UpdateVideoSurfaceMode(item);
             PlayerOverlay.Visibility = Visibility.Visible;
             UpdateNowPlayingArtScale();
+            UpdateDisplayRequest();
             ApplyVideoStretch();
             UpdateTitleBarAppearance();
 
@@ -935,6 +981,7 @@ namespace HyperMedia_Lite
             _videoIdleTimer?.Stop();
             PlayerOverlay.Visibility = Visibility.Collapsed;
             UpdateTitleBarAppearance();
+            UpdateDisplayRequest();
         }
 
         private bool _syncingSelectionMode;
@@ -2029,6 +2076,7 @@ namespace HyperMedia_Lite
             _slideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
             _slideTimer.Tick += SlideTimer_Tick;
             _slideTimer.Start();
+            UpdateDisplayRequest();
         }
 
         private void StopSlideShow()
@@ -2037,6 +2085,7 @@ namespace HyperMedia_Lite
             _slideTimer?.Stop();
             _slideTimer = null;
             SlideProgressHost.Visibility = Visibility.Collapsed;
+            UpdateDisplayRequest();
         }
 
         private void SlideTimer_Tick(object sender, object e)
@@ -2076,6 +2125,7 @@ namespace HyperMedia_Lite
             StopSlideShow();
             PhotoOverlay.Visibility = Visibility.Collapsed;
             UpdateTitleBarAppearance();
+            UpdateDisplayRequest();
         }
 
         private void CoreWindow_KeyDown(CoreWindow sender, KeyEventArgs args)
