@@ -1665,7 +1665,6 @@ namespace HyperMedia_Lite
             PhotoTitle.Text = item.Title;
             PhotoCounter.Text = $"{_photoIndex + 1} / {_photoItems.Count}";
             Filmstrip.SelectedIndex = _photoIndex;
-            UpdateFilmstripHighlight();
             CenterFilmstripItem(_photoIndex);
             _photoRotation = 0;
             _flipH = 1;
@@ -2092,44 +2091,6 @@ namespace HyperMedia_Lite
                 _photoIndex = fallback;
                 _ = ShowPhotoAsync();
             }
-        }
-
-        private void UpdateFilmstripHighlight()
-        {
-            Brush accent = Application.Current.Resources["AccentBrush"] as Brush
-                ?? new SolidColorBrush(Windows.UI.Colors.White);
-            for (int i = 0; i < Filmstrip.Items.Count; i++)
-            {
-                ListViewItem container = Filmstrip.ContainerFromIndex(i) as ListViewItem;
-                if (container == null)
-                {
-                    continue;
-                }
-                Border border = FindNamedBorder(container, "RootBorder");
-                if (border != null)
-                {
-                    border.BorderBrush = i == _photoIndex ? accent : new SolidColorBrush(Windows.UI.Colors.Transparent);
-                }
-            }
-        }
-
-        private static Border FindNamedBorder(DependencyObject root, string name)
-        {
-            int count = VisualTreeHelper.GetChildrenCount(root);
-            for (int i = 0; i < count; i++)
-            {
-                DependencyObject child = VisualTreeHelper.GetChild(root, i);
-                if (child is Border border && border.Name == name)
-                {
-                    return border;
-                }
-                Border found = FindNamedBorder(child, name);
-                if (found != null)
-                {
-                    return found;
-                }
-            }
-            return null;
         }
 
         private static ListViewItem FindListViewItem(DependencyObject element)
