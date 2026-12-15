@@ -42,6 +42,7 @@ namespace HyperMedia_Lite
         private bool _slideRunning;
         private double _slideElapsed;
         private int _photoLoadId;
+        private readonly Brush _filmstripTransparentBorder = new SolidColorBrush(Windows.UI.Colors.Transparent);
         private DispatcherTimer _slideTimer;
         private DispatcherTimer _videoProbeTimer;
         private Windows.System.Display.DisplayRequest _displayRequest;
@@ -1666,6 +1667,7 @@ namespace HyperMedia_Lite
             PhotoCounter.Text = $"{_photoIndex + 1} / {_photoItems.Count}";
             Filmstrip.SelectedIndex = _photoIndex;
             CenterFilmstripItem(_photoIndex);
+            UpdateFilmstripHighlight();
             _photoRotation = 0;
             _flipH = 1;
             _flipV = 1;
@@ -2091,6 +2093,60 @@ namespace HyperMedia_Lite
                 _photoIndex = fallback;
                 _ = ShowPhotoAsync();
             }
+        }
+
+        private void Filmstrip_LayoutUpdated(object sender, object e)
+        {
+            // 容器会随虚拟化和滚动陆续生成；每次布局完成后按当前索引重画，
+            // 既能在灯箱刚打开时补上高亮，也能清掉之前选中项的边框。
+            if (PhotoOverlay.Visibility != Visibility.Visible)
+            {
+                return;
+            }
+            UpdateFilmstripHighlight();
+        }
+
+        private void UpdateFilmstripHighlight()
+        {
+            Brush accent = Application.Current.Resources["AccentBrush"] as Brush
+                ?? new SolidColorBrush(Windows.UI.Colors.White);
+            for (int i = 0; i < Filmstrip.Items.Count; i++)
+            {
+                ListViewItem container = Filmstrip.ContainerFromIndex(i) as ListViewItem;
+                if (container == null)
+                {
+                    continue;
+                }
+                Border border = FindNamedBorder(container, "RootBorder");
+                if (border == null)
+                {
+                    continue;
+                }
+                Brush target = i == _photoIndex ? accent : _filmstripTransparentBorder;
+                if (!ReferenceEquals(border.BorderBrush, target))
+                {
+                    border.BorderBrush = target;
+                }
+            }
+        }
+
+        private static Border FindNamedBorder(DependencyObject root, string name)
+        {
+            int count = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < count; i++)
+            {
+                DependencyObject child = VisualTreeHelper.GetChild(root, i);
+                if (child is Border border && border.Name == name)
+                {
+                    return border;
+                }
+                Border found = FindNamedBorder(child, name);
+                if (found != null)
+                {
+                    return found;
+                }
+            }
+            return null;
         }
 
         private static ListViewItem FindListViewItem(DependencyObject element)
