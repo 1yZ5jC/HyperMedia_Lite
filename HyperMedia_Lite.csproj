@@ -191,6 +191,8 @@
     <Compile Include="Services\PhotoViewerSettings.cs" />
     <Compile Include="Services\AnimationSettings.cs" />
     <Compile Include="Services\HomeCacheService.cs" />
+    <Compile Include="Services\MiniPlayerSettings.cs" />
+    <Compile Include="Services\NavRailSettings.cs" />
     <Compile Include="Services\PlaybackSettings.cs" />
     <Compile Include="Services\PlaybackService.cs" />
     <Compile Include="Services\PlaylistService.cs" />

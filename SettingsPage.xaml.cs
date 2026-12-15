@@ -94,13 +94,54 @@ namespace HyperMedia_Lite
                 }
             }
 
-            string menuAnim = AnimationSettings.MenuAnimationMode;            foreach (var item in MenuAnimationCombo.Items)
+            string menuAnim = AnimationSettings.MenuAnimationMode;
+            foreach (var item in MenuAnimationCombo.Items)
             {
                 if (item is ComboBoxItem comboItem && comboItem.Tag is string tag && tag == menuAnim)
                 {
                     MenuAnimationCombo.SelectedItem = comboItem;
                     break;
                 }
+            }
+
+            string navRail = NavRailSettings.Mode.ToString();
+            foreach (var item in NavRailCombo.Items)
+            {
+                if (item is ComboBoxItem comboItem && comboItem.Tag is string tag && tag == navRail)
+                {
+                    NavRailCombo.SelectedItem = comboItem;
+                    break;
+                }
+            }
+
+            string miniPlayer = MiniPlayerSettings.Mode.ToString();
+            foreach (var item in MiniPlayerCombo.Items)
+            {
+                if (item is ComboBoxItem comboItem && comboItem.Tag is string tag && tag == miniPlayer)
+                {
+                    MiniPlayerCombo.SelectedItem = comboItem;
+                    break;
+                }
+            }
+        }
+
+        private void MiniPlayerCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (MiniPlayerCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag
+                && Enum.TryParse(tag, out MiniPlayerInfoMode mode))
+            {
+                MiniPlayerSettings.Mode = mode;
+                DebugLog.Write("UI", $"mini player info mode -> {mode}");
+            }
+        }
+
+        private void NavRailCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (NavRailCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag
+                && Enum.TryParse(tag, out NavRailMode mode))
+            {
+                NavRailSettings.Mode = mode;
+                DebugLog.Write("UI", $"nav rail mode -> {mode}");
             }
         }
 

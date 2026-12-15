@@ -45,21 +45,25 @@
             </StackPanel>
         </Grid>
 
-        <ScrollViewer Grid.Row="2" Padding="24,16">
-            <StackPanel MaxWidth="640" HorizontalAlignment="Left">
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,16">
+        <ScrollViewer Grid.Row="2" Padding="16,16">
+            <StackPanel MaxWidth="640" HorizontalAlignment="Stretch">
+                <Grid Margin="0,0,0,16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="96"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
                     <Border Width="96" Height="96" Background="{StaticResource SurfaceBrush}">
                         <Image x:Name="CoverImage" Stretch="UniformToFill"/>
                     </Border>
-                    <StackPanel Margin="16,0,0,0" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
                         <TextBlock x:Name="FileLabel" FontSize="13" Foreground="{StaticResource TextPrimaryBrush}"
-                                   TextTrimming="CharacterEllipsis" MaxWidth="440"/>
+                                   TextTrimming="CharacterEllipsis"/>
                         <TextBlock x:Name="PathLabel" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"
-                                   TextTrimming="CharacterEllipsis" MaxWidth="440" Margin="0,4,0,0"/>
+                                   TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
                         <TextBlock x:Name="InfoLabel" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"
-                                   Margin="0,4,0,0"/>
+                                   TextWrapping="Wrap" Margin="0,4,0,0"/>
                         <TextBlock x:Name="StatsLabel" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"
-                                   Margin="0,4,0,0"/>
+                                   TextWrapping="Wrap" Margin="0,4,0,0"/>
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                             <TextBlock Text="评分" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"
                                        VerticalAlignment="Center" Margin="0,0,8,0"/>
@@ -83,7 +87,7 @@
                                     BorderThickness="1" Click="ResetCover_Click"/>
                         </StackPanel>
                     </StackPanel>
-                </StackPanel>
+                </Grid>
 
                 <TextBlock Text="可编辑信息" FontSize="15" FontWeight="SemiBold"
                            Foreground="{StaticResource TextPrimaryBrush}" Margin="0,0,0,10"/>

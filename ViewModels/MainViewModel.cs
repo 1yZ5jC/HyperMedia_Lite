@@ -110,10 +110,11 @@ namespace HyperMedia_Lite.ViewModels
             private set => SetProperty(ref _homeItemWidth, value);
         }
 
-        /// <summary>按窗口宽度一次性决定内容区宽度和卡片列数，避免布局反馈循环。</summary>
-        public void UpdateHomeLayoutWidth(double windowWidth)
+        /// <summary>按窗口宽度与导航栏实际占用宽度决定内容区宽度和卡片列数，避免布局反馈循环。</summary>
+        public void UpdateHomeLayoutWidth(double windowWidth, double navRailWidth = 72)
         {
-            double content = Math.Min(1200, Math.Max(240, windowWidth - 145));
+            // 内容区 = 窗口 - 导航栏 - 滚动区左右内边距（56）- 滚动条（约 17）。
+            double content = Math.Min(1200, Math.Max(160, windowWidth - navRailWidth - 73));
             HomeContentWidth = content;
             // 760 以下放不下两张卡片，改为一列；间距由 ListViewItem 的 Margin 提供。
             HomeItemWidth = content >= 760 ? Math.Max(240, content / 2) : content;

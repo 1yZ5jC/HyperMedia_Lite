@@ -373,6 +373,7 @@
                     <VisualState.Setters>
                         <Setter Target="HeaderPanel.Padding" Value="8,12,8,0"/>
                         <Setter Target="PageTitleText.FontSize" Value="20"/>
+                        <Setter Target="HomeScrollViewer.Padding" Value="12,16"/>
                         <Setter Target="AudioPanel.Margin" Value="12,64,12,140"/>
                         <Setter Target="WideLyricLayout.Visibility" Value="Collapsed"/>
                         <Setter Target="NarrowLyricLayout.Visibility" Value="Visible"/>
@@ -382,24 +383,25 @@
                         <Setter Target="AddFolderButton.Visibility" Value="Collapsed"/>
                         <Setter Target="PlayerBar.Height" Value="72"/>
                         <Setter Target="PlayerCoverButton.Width" Value="72"/>
-                        <Setter Target="PlayerContent.Padding" Value="6,2,6,2"/>
+                        <Setter Target="PlayerContent.Padding" Value="4,2,4,2"/>
                         <Setter Target="PlayButton.Width" Value="32"/>
                         <Setter Target="PlayButton.Height" Value="32"/>
                         <Setter Target="PlayIconGrid.Width" Value="28"/>
                         <Setter Target="PlayIconGrid.Height" Value="28"/>
                         <Setter Target="PlayerProgressRow.Margin" Value="0,2,0,0"/>
-                        <Setter Target="PlayerTitlePanel.Visibility" Value="Collapsed"/>
-                        <Setter Target="ModeButton.Width" Value="40"/>
+                        <!-- 曲名/音量由 ApplyMiniPlayerLayout 按设置与窗口宽度统一决定显隐 -->
+                        <Setter Target="PlayerTitlePanel.MaxWidth" Value="76"/>
+                        <Setter Target="PlayerTitlePanel.Margin" Value="0,0,4,0"/>
                         <Setter Target="PlayerTransport.Margin" Value="0"/>
-                        <Setter Target="PrevButton.Margin" Value="4,0,0,0"/>
-                        <Setter Target="PlayButton.Margin" Value="4,0,0,0"/>
-                        <Setter Target="NextButton.Margin" Value="4,0,0,0"/>
-                        <Setter Target="VolumePanel.Visibility" Value="Visible"/>
-                        <Setter Target="VolumeSlider.Width" Value="36"/>
+                        <Setter Target="PrevButton.Width" Value="32"/>
+                        <Setter Target="PrevButton.Height" Value="32"/>
+                        <Setter Target="PrevButton.Margin" Value="2,0,0,0"/>
+                        <Setter Target="PlayButton.Margin" Value="2,0,0,0"/>
+                        <Setter Target="NextButton.Width" Value="32"/>
+                        <Setter Target="NextButton.Height" Value="32"/>
+                        <Setter Target="NextButton.Margin" Value="2,0,0,0"/>
                         <Setter Target="NowPlayingRateButton.Visibility" Value="Collapsed"/>
-                        <Setter Target="NowPlayingFullscreenButton.Visibility" Value="Visible"/>
                         <Setter Target="NowPlayingMoreButton.Visibility" Value="Visible"/>
-                        <Setter Target="MoreButton.Visibility" Value="Collapsed"/>
                         <Setter Target="AlbumGrid.Padding" Value="4,6,4,12"/>
                         <Setter Target="SongList.Padding" Value="4,6,4,12"/>
                         <Setter Target="ArtistGrid.Padding" Value="4,6,4,12"/>
@@ -413,12 +415,16 @@
                         <Setter Target="PhotoSlideButton.Visibility" Value="Collapsed"/>
                         <Setter Target="FlipHButton.Visibility" Value="Collapsed"/>
                         <Setter Target="FlipVButton.Visibility" Value="Collapsed"/>
+                        <Setter Target="PhotoFitButton.Visibility" Value="Collapsed"/>
+                        <Setter Target="PhotoTileButton.Visibility" Value="Collapsed"/>
+                        <Setter Target="ZoomSlider.Visibility" Value="Collapsed"/>
+                        <Setter Target="ZoomValueText.Visibility" Value="Collapsed"/>
                         <Setter Target="HeaderOverflowButton.Visibility" Value="Visible"/>
-                        <Setter Target="PlayerOverflowButton.Visibility" Value="Visible"/>
                         <Setter Target="PhotoOverflowButton.Visibility" Value="Visible"/>
+                        <Setter Target="QueuePanel.Width" Value="280"/>
                     </VisualState.Setters>
                 </VisualState>
-                <!-- 窄 (420–640)：保留曲目信息与缩小后的音量条 -->
+                <!-- 窄 (420–640)：缩小控件；曲名 / 音量优先级由设置与 ApplyMiniPlayerLayout 决定 -->
                 <VisualState x:Name="NarrowLayout">
                     <VisualState.StateTriggers>
                         <AdaptiveTrigger MinWindowWidth="420"/>
@@ -426,6 +432,7 @@
                     <VisualState.Setters>
                         <Setter Target="HeaderPanel.Padding" Value="12,16,12,0"/>
                         <Setter Target="PageTitleText.FontSize" Value="22"/>
+                        <Setter Target="HomeScrollViewer.Padding" Value="16,20"/>
                         <Setter Target="AudioPanel.Margin" Value="16,64,16,140"/>
                         <Setter Target="WideLyricLayout.Visibility" Value="Collapsed"/>
                         <Setter Target="NarrowLyricLayout.Visibility" Value="Visible"/>
@@ -441,18 +448,16 @@
                         <Setter Target="PlayIconGrid.Width" Value="32"/>
                         <Setter Target="PlayIconGrid.Height" Value="32"/>
                         <Setter Target="PlayerProgressRow.Margin" Value="0,4,0,0"/>
-                        <Setter Target="PlayerTitlePanel.Visibility" Value="Collapsed"/>
+                        <Setter Target="PlayerTitlePanel.MaxWidth" Value="120"/>
+                        <Setter Target="PlayerTitlePanel.Margin" Value="0,0,8,0"/>
                         <Setter Target="ModeButton.Width" Value="40"/>
                         <Setter Target="PlayerTransport.Margin" Value="4,0"/>
                         <Setter Target="PlayerModeText.Visibility" Value="Collapsed"/>
                         <Setter Target="PrevButton.Margin" Value="6,0,0,0"/>
                         <Setter Target="PlayButton.Margin" Value="6,0,0,0"/>
                         <Setter Target="NextButton.Margin" Value="6,0,0,0"/>
-                        <Setter Target="VolumeSlider.Width" Value="52"/>
                         <Setter Target="NowPlayingRateButton.Visibility" Value="Collapsed"/>
-                        <Setter Target="NowPlayingFullscreenButton.Visibility" Value="Visible"/>
                         <Setter Target="NowPlayingMoreButton.Visibility" Value="Visible"/>
-                        <Setter Target="MoreButton.Visibility" Value="Collapsed"/>
                         <Setter Target="AlbumGrid.Padding" Value="8,8,8,16"/>
                         <Setter Target="SongList.Padding" Value="8,8,8,16"/>
                         <Setter Target="ArtistGrid.Padding" Value="8,8,8,16"/>
@@ -465,8 +470,11 @@
                         <Setter Target="PhotoSlideButton.Visibility" Value="Collapsed"/>
                         <Setter Target="FlipHButton.Visibility" Value="Collapsed"/>
                         <Setter Target="FlipVButton.Visibility" Value="Collapsed"/>
+                        <Setter Target="PhotoFitButton.Visibility" Value="Collapsed"/>
+                        <Setter Target="PhotoTileButton.Visibility" Value="Collapsed"/>
+                        <Setter Target="ZoomSlider.Visibility" Value="Collapsed"/>
+                        <Setter Target="ZoomValueText.Visibility" Value="Collapsed"/>
                         <Setter Target="HeaderOverflowButton.Visibility" Value="Visible"/>
-                        <Setter Target="PlayerOverflowButton.Visibility" Value="Visible"/>
                         <Setter Target="PhotoOverflowButton.Visibility" Value="Visible"/>
                     </VisualState.Setters>
                 </VisualState>
@@ -481,17 +489,14 @@
                         <Setter Target="NowPlayingCover.Width" Value="220"/>
                         <Setter Target="NowPlayingCover.Height" Value="220"/>
                         <Setter Target="NowPlayingArt.MaxWidth" Value="240"/>
-                        <Setter Target="MoreButton.Visibility" Value="Collapsed"/>
                         <Setter Target="AlbumGrid.Padding" Value="16,12,16,16"/>
                         <Setter Target="SongList.Padding" Value="16,12,16,16"/>
                         <Setter Target="ArtistGrid.Padding" Value="16,12,16,16"/>
                         <Setter Target="GenericGrid.Padding" Value="16,12,16,16"/>
                         <Setter Target="HeaderOverflowButton.Visibility" Value="Collapsed"/>
-                        <Setter Target="PlayerOverflowButton.Visibility" Value="Collapsed"/>
                         <Setter Target="PhotoOverflowButton.Visibility" Value="Collapsed"/>
                         <Setter Target="ModeButton.Width" Value="96"/>
                         <Setter Target="NowPlayingRateButton.Visibility" Value="Visible"/>
-                        <Setter Target="NowPlayingFullscreenButton.Visibility" Value="Visible"/>
                         <Setter Target="NowPlayingMoreButton.Visibility" Value="Collapsed"/>
                         <Setter Target="WideLyricLayout.Visibility" Value="Visible"/>
                         <Setter Target="NarrowLyricLayout.Visibility" Value="Collapsed"/>
@@ -509,11 +514,9 @@
                     </VisualState.StateTriggers>
                     <VisualState.Setters>
                         <Setter Target="HeaderOverflowButton.Visibility" Value="Collapsed"/>
-                        <Setter Target="PlayerOverflowButton.Visibility" Value="Collapsed"/>
                         <Setter Target="PhotoOverflowButton.Visibility" Value="Collapsed"/>
                         <Setter Target="ModeButton.Width" Value="96"/>
                         <Setter Target="NowPlayingRateButton.Visibility" Value="Visible"/>
-                        <Setter Target="NowPlayingFullscreenButton.Visibility" Value="Visible"/>
                         <Setter Target="NowPlayingMoreButton.Visibility" Value="Collapsed"/>
                         <Setter Target="WideLyricLayout.Visibility" Value="Visible"/>
                         <Setter Target="NarrowLyricLayout.Visibility" Value="Collapsed"/>
@@ -545,7 +548,7 @@
         </Grid>
 
         <!-- ==================== 左侧窄导航栏（Groove 风格） ==================== -->
-        <Grid Grid.Row="1" Grid.Column="0" Background="{StaticResource NavBackgroundBrush}">
+        <Grid x:Name="NavRail" Grid.Row="1" Grid.Column="0" Background="{StaticResource NavBackgroundBrush}">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="*"/>
@@ -605,8 +608,23 @@
 
             <!-- 头部：标题 / 选项卡 / 工具条 -->
             <StackPanel x:Name="HeaderPanel" Grid.Row="0" Padding="32,24,32,0" Background="{StaticResource SurfaceBrush}">
-                <TextBlock x:Name="PageTitleText" Text="{Binding PageTitle}" FontSize="30" FontWeight="SemiBold"
-                           Foreground="{StaticResource TextPrimaryBrush}"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <!-- 导航栏收起时，用这里的汉堡按钮打开完整导航面板 -->
+                    <Button x:Name="HeaderMenuButton" Grid.Column="0" Width="36" Height="36" Padding="0"
+                            Margin="0,0,8,0" VerticalAlignment="Center" Visibility="Collapsed"
+                            Background="Transparent" BorderThickness="0"
+                            Foreground="{StaticResource TextPrimaryBrush}"
+                            Click="Hamburger_Click" AutomationProperties.Name="菜单">
+                        <FontIcon Glyph="&#xE700;" FontFamily="Segoe MDL2 Assets" FontSize="18"/>
+                    </Button>
+                    <TextBlock x:Name="PageTitleText" Grid.Column="1" Text="{Binding PageTitle}" FontSize="30" FontWeight="SemiBold"
+                               VerticalAlignment="Center"
+                               Foreground="{StaticResource TextPrimaryBrush}"/>
+                </Grid>
 
                 <StackPanel Margin="0,12,0,0"
                             Visibility="{Binding ShowMusicTabs, Converter={StaticResource BoolToVisibility}}">
@@ -912,7 +930,7 @@
                 <!-- 主页 -->
                 <Grid Background="{StaticResource SurfaceBrush}"
                       Visibility="{Binding IsHomeVisible, Converter={StaticResource BoolToVisibility}}">
-                    <ScrollViewer Padding="28,24">
+                    <ScrollViewer x:Name="HomeScrollViewer" Padding="28,24">
                         <StackPanel Width="{Binding HomeContentWidth}" MaxWidth="1200" HorizontalAlignment="Left">
                             <!-- 欢迎区 -->
                             <StackPanel Margin="0,0,0,24">
@@ -921,6 +939,7 @@
                                 <TextBlock Text="欢迎回来" FontSize="30" FontWeight="SemiBold"
                                            Foreground="{StaticResource TextPrimaryBrush}" Margin="0,12,0,0"/>
                                 <TextBlock Text="{Binding HomeStatsText}" FontSize="12" Margin="0,6,0,0"
+                                           TextWrapping="Wrap"
                                            Foreground="{StaticResource TextSecondaryBrush}"/>
                             </StackPanel>
 
@@ -947,7 +966,7 @@
                                         </ListView.ItemsPanel>
                                     </ListView>
                                     <TextBlock Text="播放任意曲目后，这里会显示你最近听过的内容。"
-                                               FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"
+                                               FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"
                                                Visibility="{Binding HasHomeRecent, ConverterParameter=Invert, Converter={StaticResource BoolToVisibility}}"/>
                                 </StackPanel>
 
@@ -964,7 +983,7 @@
                                         </ListView.ItemsPanel>
                                     </ListView>
                                     <TextBlock Text="开启「自动记录播放统计」后，常听曲目会按播放次数排在这里。"
-                                               FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"
+                                               FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"
                                                Visibility="{Binding HasHomeTop, ConverterParameter=Invert, Converter={StaticResource BoolToVisibility}}"/>
                                 </StackPanel>
 
@@ -981,7 +1000,7 @@
                                         </ListView.ItemsPanel>
                                     </ListView>
                                     <TextBlock Text="还没有收藏，点击卡片上的爱心即可收藏。"
-                                               FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"
+                                               FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"
                                                Visibility="{Binding HasHomeFavorites, ConverterParameter=Invert, Converter={StaticResource BoolToVisibility}}"/>
                                 </StackPanel>
 
@@ -1020,7 +1039,8 @@
                 <!-- 空状态 -->
                 <Grid Background="{StaticResource SurfaceBrush}"
                       Visibility="{Binding IsEmpty, Converter={StaticResource BoolToVisibility}}">
-                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Width="360">
+                    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center"
+                                MaxWidth="360" Margin="24,0">
                         <FontIcon Glyph="&#xE8D6;" FontFamily="Segoe MDL2 Assets" FontSize="44"
                                   Foreground="{StaticResource NavForegroundBrush}" HorizontalAlignment="Center"/>
                         <TextBlock Text="这里还没有媒体" FontSize="18" FontWeight="SemiBold"
@@ -1038,67 +1058,59 @@
                 <ProgressBar VerticalAlignment="Top" Height="3" IsIndeterminate="True"
                              Visibility="{Binding IsLoading, Converter={StaticResource BoolToVisibility}}"/>
 
-                <!-- 多选操作条 -->
+                <!-- 多选操作条：窄屏时按钮自动换行 -->
                 <Border VerticalAlignment="Bottom" Padding="16,10" Background="#CC1C1C1C"
                         Visibility="{Binding IsMultiSelect, Converter={StaticResource BoolToVisibility}}">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
+                    <StackPanel>
                         <TextBlock Text="{Binding SelectionSummary}" FontSize="13" Foreground="White"
                                    VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="加入队列" Padding="12,7" MinHeight="38" Margin="0,0,8,0"
+                        <controls:WordWrapPanel Margin="0,6,0,0">
+                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="加入队列" Padding="12,7" MinHeight="38" Margin="0,0,8,8"
                                     Command="{Binding AddSelectedToQueueCommand}"
                                     Visibility="{Binding ShowMediaSelectionActions, Converter={StaticResource BoolToVisibility}}"/>
-                            <Button Style="{StaticResource MultiSelectButtonStyle}" x:Name="SelectedToPlaylistButton" Content="加入播放列表" Padding="12,7" MinHeight="38" Margin="0,0,8,0"
+                            <Button Style="{StaticResource MultiSelectButtonStyle}" x:Name="SelectedToPlaylistButton" Content="加入播放列表" Padding="12,7" MinHeight="38" Margin="0,0,8,8"
                                     Click="SelectedToPlaylist_Click"
                                     Visibility="{Binding ShowMediaSelectionActions, Converter={StaticResource BoolToVisibility}}"/>
-                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="设为磁贴轮播" Padding="12,7" MinHeight="38" Margin="0,0,8,0"
+                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="设为磁贴轮播" Padding="12,7" MinHeight="38" Margin="0,0,8,8"
                                     Command="{Binding SetSelectedAsTileCommand}"
                                     Visibility="{Binding ShowPhotoSelectionActions, Converter={StaticResource BoolToVisibility}}"/>
-                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="播放" Padding="12,7" MinHeight="38" Margin="0,0,8,0"
+                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="播放" Padding="12,7" MinHeight="38" Margin="0,0,8,8"
                                     Command="{Binding PlaySelectedItemsCommand}"
                                     Visibility="{Binding ShowQueueSelectionActions, Converter={StaticResource BoolToVisibility}}"/>
-                            <Button Width="34" Style="{StaticResource MultiSelectIconButtonStyle}" Content="↑" Margin="0,0,8,0"
+                            <Button Width="34" Style="{StaticResource MultiSelectIconButtonStyle}" Content="↑" Margin="0,0,8,8"
                                     Command="{Binding MoveSelectedItemsUpCommand}"
                                     Visibility="{Binding ShowQueueSelectionActions, Converter={StaticResource BoolToVisibility}}"/>
-                            <Button Width="34" Style="{StaticResource MultiSelectIconButtonStyle}" Content="↓" Margin="0,0,8,0"
+                            <Button Width="34" Style="{StaticResource MultiSelectIconButtonStyle}" Content="↓" Margin="0,0,8,8"
                                     Command="{Binding MoveSelectedItemsDownCommand}"
                                     Visibility="{Binding ShowQueueSelectionActions, Converter={StaticResource BoolToVisibility}}"/>
-                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="移出队列" Padding="12,7" MinHeight="38" Margin="0,0,8,0"
+                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="移出队列" Padding="12,7" MinHeight="38" Margin="0,0,8,8"
                                     Command="{Binding RemoveSelectedItemsFromQueueCommand}"
                                     Visibility="{Binding ShowQueueSelectionActions, Converter={StaticResource BoolToVisibility}}"/>
-                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="收藏" Padding="12,7" MinHeight="38" Margin="0,0,8,0"
+                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="收藏" Padding="12,7" MinHeight="38" Margin="0,0,8,8"
                                     Command="{Binding FavoriteSelectedCommand}"
                                     Visibility="{Binding ShowQueueSelectionActions, ConverterParameter=Invert, Converter={StaticResource BoolToVisibility}}"/>
-                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="移除" Padding="12,7" MinHeight="38" Margin="0,0,8,0"
+                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="移除" Padding="12,7" MinHeight="38" Margin="0,0,8,8"
                                     Command="{Binding RemoveSelectedCommand}"
                                     Visibility="{Binding ShowQueueSelectionActions, ConverterParameter=Invert, Converter={StaticResource BoolToVisibility}}"/>
-                            <Button Style="{StaticResource MultiSelectDoneButtonStyle}" Content="完成" Padding="12,7" MinHeight="38" Click="MultiSelect_Click"/>
-                        </StackPanel>
-                    </Grid>
+                            <Button Style="{StaticResource MultiSelectDoneButtonStyle}" Content="完成" Padding="12,7" MinHeight="38" Margin="0,0,0,8" Click="MultiSelect_Click"/>
+                        </controls:WordWrapPanel>
+                    </StackPanel>
                 </Border>
 
                 <!-- 播放列表多选操作条 -->
                 <Border VerticalAlignment="Bottom" Padding="16,10" Background="#CC1C1C1C"
                         Visibility="{Binding IsPlaylistMultiSelect, Converter={StaticResource BoolToVisibility}}">
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                        </Grid.ColumnDefinitions>
+                    <StackPanel>
                         <TextBlock Text="{Binding PlaylistSelectionSummary}" FontSize="13" Foreground="White"
                                    VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="播放选中" Padding="12,7" MinHeight="38" Margin="0,0,8,0"
+                        <controls:WordWrapPanel Margin="0,6,0,0">
+                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="播放选中" Padding="12,7" MinHeight="38" Margin="0,0,8,8"
                                     Command="{Binding PlaySelectedPlaylistsCommand}"/>
-                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="删除选中" Padding="12,7" MinHeight="38" Margin="0,0,8,0"
+                            <Button Style="{StaticResource MultiSelectButtonStyle}" Content="删除选中" Padding="12,7" MinHeight="38" Margin="0,0,8,8"
                                     Command="{Binding DeleteSelectedPlaylistsCommand}"/>
-                            <Button Style="{StaticResource MultiSelectDoneButtonStyle}" Content="完成" Padding="12,7" MinHeight="38" Click="PlaylistMultiSelect_Click"/>
-                        </StackPanel>
-                    </Grid>
+                            <Button Style="{StaticResource MultiSelectDoneButtonStyle}" Content="完成" Padding="12,7" MinHeight="38" Margin="0,0,0,8" Click="PlaylistMultiSelect_Click"/>
+                        </controls:WordWrapPanel>
+                    </StackPanel>
                 </Border>
             </Grid>
 
@@ -1143,6 +1155,7 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
 
                         <StackPanel x:Name="PlayerTitlePanel" Grid.Column="0" VerticalAlignment="Center"
@@ -1175,19 +1188,21 @@
                         </StackPanel>
 
                         <StackPanel x:Name="VolumePanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                            <!-- 播放顺序按钮移到右侧 -->
-                            <Button x:Name="ModeButton" Width="96" Height="40" Padding="0" Margin="0,0,12,0"
-                                    Style="{StaticResource PlayerModeButtonStyle}"
-                                    Visibility="{Binding IsCurrentAudio, Converter={StaticResource BoolToVisibility}}"
-                                    Command="{Binding CyclePlayModeCommand}"
-                                    AutomationProperties.Name="切换播放顺序">
-                                <StackPanel Orientation="Horizontal">
-                                    <FontIcon Glyph="{Binding PlayModeGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="16"
-                                              Foreground="White"/>
-                                    <TextBlock x:Name="PlayerModeText" Text="{Binding PlayModeText}" FontSize="11" Margin="6,0,0,0"
-                                               VerticalAlignment="Center" Foreground="White"/>
-                                </StackPanel>
-                            </Button>
+                            <!-- 播放顺序按钮移到右侧；用外层容器做响应式隐藏，避免 VisualState 覆盖按钮自身的可见性绑定 -->
+                            <Grid x:Name="ModeButtonHost">
+                                <Button x:Name="ModeButton" Width="96" Height="40" Padding="0" Margin="0,0,12,0"
+                                        Style="{StaticResource PlayerModeButtonStyle}"
+                                        Visibility="{Binding IsCurrentAudio, Converter={StaticResource BoolToVisibility}}"
+                                        Command="{Binding CyclePlayModeCommand}"
+                                        AutomationProperties.Name="切换播放顺序">
+                                    <StackPanel Orientation="Horizontal">
+                                        <FontIcon Glyph="{Binding PlayModeGlyph}" FontFamily="Segoe MDL2 Assets" FontSize="16"
+                                                  Foreground="White"/>
+                                        <TextBlock x:Name="PlayerModeText" Text="{Binding PlayModeText}" FontSize="11" Margin="6,0,0,0"
+                                                   VerticalAlignment="Center" Foreground="White"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
                             <FontIcon Glyph="&#xE767;" FontFamily="Segoe MDL2 Assets" FontSize="18" Foreground="White"/>
                             <Slider IsThumbToolTipEnabled="False" RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}" x:Name="VolumeSlider" Width="120" Minimum="0" Maximum="100" Margin="12,0,0,0"
                                     Value="{Binding Volume, Mode=TwoWay}" VerticalAlignment="Center"
@@ -1199,23 +1214,31 @@
                                     ToolTipService.ToolTip="更多" AutomationProperties.Name="更多">
                                 <FontIcon Glyph="&#xE712;" FontFamily="Segoe MDL2 Assets" FontSize="18"/>
                             </Button>
-                            <Button x:Name="PlayerOverflowButton" Style="{StaticResource PlaybackIconButtonStyle}"
-                                    Margin="8,0,0,0" Visibility="Collapsed" ToolTipService.ToolTip="播放选项"
-                                    AutomationProperties.Name="播放选项">
-                                <FontIcon Glyph="&#xE712;" FontFamily="Segoe MDL2 Assets" FontSize="18"/>
-                                <Button.Flyout>
-                                    <MenuFlyout>
-                                        <MenuFlyoutSubItem Text="播放顺序">
-                                            <MenuFlyoutItem Text="顺序播放" Command="{Binding SetPlayModeCommand}" CommandParameter="Sequential"/>
-                                            <MenuFlyoutItem Text="随机播放" Command="{Binding SetPlayModeCommand}" CommandParameter="Shuffle"/>
-                                            <MenuFlyoutItem Text="列表循环" Command="{Binding SetPlayModeCommand}" CommandParameter="RepeatAll"/>
-                                            <MenuFlyoutItem Text="单曲循环" Command="{Binding SetPlayModeCommand}" CommandParameter="RepeatOne"/>
-                                            <MenuFlyoutItem Text="只播放本曲" Command="{Binding SetPlayModeCommand}" CommandParameter="PlayOnce"/>
-                                        </MenuFlyoutSubItem>
-                                    </MenuFlyout>
-                                </Button.Flyout>
-                            </Button>
                         </StackPanel>
+
+                        <!-- 窄屏时音量 / 播放顺序折叠进这个菜单，避免挤掉曲名 -->
+                        <Button x:Name="PlayerOverflowButton" Grid.Column="3" Style="{StaticResource PlaybackIconButtonStyle}"
+                                Margin="4,0,0,0" Visibility="Collapsed" ToolTipService.ToolTip="播放选项"
+                                AutomationProperties.Name="播放选项">
+                            <FontIcon Glyph="&#xE712;" FontFamily="Segoe MDL2 Assets" FontSize="18"/>
+                            <Button.Flyout>
+                                <MenuFlyout>
+                                    <MenuFlyoutSubItem Text="播放顺序">
+                                        <MenuFlyoutItem Text="顺序播放" Command="{Binding SetPlayModeCommand}" CommandParameter="Sequential"/>
+                                        <MenuFlyoutItem Text="随机播放" Command="{Binding SetPlayModeCommand}" CommandParameter="Shuffle"/>
+                                        <MenuFlyoutItem Text="列表循环" Command="{Binding SetPlayModeCommand}" CommandParameter="RepeatAll"/>
+                                        <MenuFlyoutItem Text="单曲循环" Command="{Binding SetPlayModeCommand}" CommandParameter="RepeatOne"/>
+                                        <MenuFlyoutItem Text="只播放本曲" Command="{Binding SetPlayModeCommand}" CommandParameter="PlayOnce"/>
+                                    </MenuFlyoutSubItem>
+                                    <MenuFlyoutSeparator/>
+                                    <MenuFlyoutItem Text="音量 +10%" Click="VolumeUp_Click"/>
+                                    <MenuFlyoutItem Text="音量 -10%" Click="VolumeDown_Click"/>
+                                    <MenuFlyoutItem Text="静音" Click="Mute_Click"/>
+                                    <MenuFlyoutSeparator/>
+                                    <MenuFlyoutItem Text="展开播放页面" Click="OpenPlayer_Click"/>
+                                </MenuFlyout>
+                            </Button.Flyout>
+                        </Button>
                     </Grid>
 
                     <!-- 下排：进度条占满整行 -->
@@ -1806,17 +1829,17 @@
                         <StackPanel>
                             <TextBlock Text="{Binding QueueSelectionSummary}" FontSize="11"
                                        Foreground="#AAFFFFFF" Margin="0,0,0,6"/>
-                            <StackPanel Orientation="Horizontal">
-                                <Button Style="{StaticResource QueueActionButtonStyle}" Content="播放" Padding="10,6" MinHeight="36" Margin="0,0,6,0"
+                            <controls:WordWrapPanel>
+                                <Button Style="{StaticResource QueueActionButtonStyle}" Content="播放" Padding="10,6" MinHeight="36" Margin="0,0,6,6"
                                         Command="{Binding PlaySelectedQueueItemsCommand}"/>
-                                <Button Width="34" Style="{StaticResource MultiSelectIconButtonStyle}" Content="↑" Margin="0,0,6,0"
+                                <Button Width="34" Style="{StaticResource MultiSelectIconButtonStyle}" Content="↑" Margin="0,0,6,6"
                                         Command="{Binding MoveSelectedQueueUpCommand}"/>
-                                <Button Width="34" Style="{StaticResource MultiSelectIconButtonStyle}" Content="↓" Margin="0,0,6,0"
+                                <Button Width="34" Style="{StaticResource MultiSelectIconButtonStyle}" Content="↓" Margin="0,0,6,6"
                                         Command="{Binding MoveSelectedQueueDownCommand}"/>
-                                <Button Style="{StaticResource QueueActionButtonStyle}" Content="移除" Padding="10,6" MinHeight="36" Margin="0,0,6,0"
+                                <Button Style="{StaticResource QueueActionButtonStyle}" Content="移除" Padding="10,6" MinHeight="36" Margin="0,0,6,6"
                                         Command="{Binding RemoveSelectedFromQueueCommand}"/>
-                                <Button Style="{StaticResource QueueDoneButtonStyle}" Content="完成" Padding="10,6" MinHeight="36" Click="QueueMultiSelect_Click"/>
-                            </StackPanel>
+                                <Button Style="{StaticResource QueueDoneButtonStyle}" Content="完成" Padding="10,6" MinHeight="36" Margin="0,0,0,6" Click="QueueMultiSelect_Click"/>
+                            </controls:WordWrapPanel>
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -1995,6 +2018,8 @@
                                 <MenuFlyoutItem Text="顺时针旋转" Click="Rotate_Click"/>
                                 <MenuFlyoutSeparator/>
                                 <MenuFlyoutItem Text="适应窗口" Click="Fit_Click"/>
+                                <MenuFlyoutItem Text="把这个图片序列设为磁贴轮播" Click="PhotoTile_Click"/>
+                                <MenuFlyoutSeparator/>
                                 <MenuFlyoutItem Text="图片信息" Click="Info_Click"/>
                                 <MenuFlyoutItem Text="编辑图片" Click="Edit_Click"/>
                                 <MenuFlyoutItem Text="幻灯片" Click="SlideShow_Click"/>

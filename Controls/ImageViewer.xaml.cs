@@ -359,6 +359,39 @@ namespace HyperMedia_Lite.Controls
         private void TheImage_ImageOpened(object sender, RoutedEventArgs e)
         {
             _pendingFit = true;
+            // ImageOpened 可能晚于最后一次 SizeChanged：这里必须重新启动重试，
+            // 否则会保留按旧图（缩略图）尺寸算出的缩放/滚动位置。
+            _fitRetryTimer.Stop();
+            _fitRetryTimer.Start();
+        }
+
+        /// <summary>
+        /// 视口尺寸变化（灯箱打开、胶片条/标题栏出现、窗口缩放）后重新适应窗口。
+        /// 否则会沿用旧视口算出的 ZoomFactor，图片看起来贴在角落而不是居中。
+        /// </summary>
+        private void Scroller_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            if (Scroller.ViewportWidth <= 0 || Scroller.ViewportHeight <= 0)
+            {
+                return;
+            }
+
+            if (_pendingFit)
+            {
+                if (TryFit())
+                {
+                    _pendingFit = false;
+                    _fitRetryTimer.Stop();
+                    if (!UwpCompat.HasContractV2)
+                    {
+                        RequestFadeIn();
+                    }
+                }
+            }
+            else if (IsAtFitZoom)
+            {
+                FitToWindow();
+            }
         }
 
         private void TheImage_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -521,7 +554,9 @@ namespace HyperMedia_Lite.Controls
             fit = Math.Max(Scroller.MinZoomFactor, Math.Min(Scroller.MaxZoomFactor, fit));
             _lastFitZoom = fit;
 
-            ChangeView(fit);
+            // 适应窗口时显式把滚动位置归零：只改 ZoomFactor 会保留上一张图片的
+            // 滚动偏移，新图片可能停在非中心位置。
+            ChangeView(fit, 0, 0);
             UpdateTouchOverlay();
             LoadingRing.Visibility = Visibility.Collapsed;
             LoadingRing.IsActive = false;

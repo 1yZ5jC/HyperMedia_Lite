@@ -73,13 +73,15 @@
                         <Setter Target="EditorToolPanel.Padding" Value="10"/>
                         <!-- 窄窗工具栏：隐藏次要图标和标题，保证按钮不溢出 -->
                         <Setter Target="EditorTitle.Visibility" Value="Collapsed"/>
+                        <Setter Target="UndoButton.Visibility" Value="Collapsed"/>
+                        <Setter Target="RedoButton.Visibility" Value="Collapsed"/>
                         <Setter Target="RotateCcwButton.Visibility" Value="Collapsed"/>
                         <Setter Target="RotateCwButton.Visibility" Value="Collapsed"/>
                         <Setter Target="FlipHButton.Visibility" Value="Collapsed"/>
                         <Setter Target="FlipVButton.Visibility" Value="Collapsed"/>
                         <Setter Target="ResetButton.Margin" Value="4,0,4,0"/>
-                        <Setter Target="ResetButton.MinWidth" Value="64"/>
-                        <Setter Target="SaveButton.MinWidth" Value="78"/>
+                        <Setter Target="ResetButton.MinWidth" Value="56"/>
+                        <Setter Target="SaveButton.MinWidth" Value="72"/>
                         <Setter Target="EditorOverflowButton.Visibility" Value="Visible"/>
                     </VisualState.Setters>
                 </VisualState>
@@ -167,6 +169,9 @@
                     <FontIcon Glyph="&#xE712;" FontFamily="Segoe MDL2 Assets" FontSize="15"/>
                     <Button.Flyout>
                         <MenuFlyout>
+                            <MenuFlyoutItem Text="撤销" Click="Undo_Click"/>
+                            <MenuFlyoutItem Text="重做" Click="Redo_Click"/>
+                            <MenuFlyoutSeparator/>
                             <MenuFlyoutItem Text="逆时针旋转 90°" Click="RotateCcw_Click"/>
                             <MenuFlyoutItem Text="顺时针旋转 90°" Click="RotateCw_Click"/>
                             <MenuFlyoutSeparator/>

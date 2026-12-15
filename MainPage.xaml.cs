@@ -79,7 +79,8 @@ namespace HyperMedia_Lite
 
             SubscribeViewModel();
             _viewModel.IsCompact = Window.Current.Bounds.Width < 641;
-            _viewModel.UpdateHomeLayoutWidth(Window.Current.Bounds.Width);
+            ApplyNavRailLayout();
+            ApplyMiniPlayerLayout();
 
             // Mobile：隐藏桌面专属功能入口。
             if (UwpCompat.IsMobile)
@@ -88,6 +89,8 @@ namespace HyperMedia_Lite
                 PictureInPictureButton.Visibility = Visibility.Collapsed;
                 PhotoPrintButton.Visibility = Visibility.Collapsed;
                 SetWallpaperMenuItem.Visibility = Visibility.Collapsed;
+                // 手机不支持桌面窗口全屏模式，隐藏对应按钮。
+                NowPlayingFullscreenButton.Visibility = Visibility.Collapsed;
             }
 
             // 触摸/鼠标左右滑动翻页（放大后滑动仍为平移画面）。
@@ -102,6 +105,8 @@ namespace HyperMedia_Lite
         private async void MainPage_Loaded(object sender, RoutedEventArgs e)
         {
             Loaded -= MainPage_Loaded;
+            ApplyNavRailLayout();
+            ApplyMiniPlayerLayout();
             HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("MainPage_Loaded begin");
             await _viewModel.InitializeAsync();
             HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("MainPage initialized");
@@ -120,6 +125,10 @@ namespace HyperMedia_Lite
             UnsubscribeViewModel();
             SubscribeViewModel();
             PrintService.Register();
+            // 设置页可能修改了导航栏显示方式，返回时重新应用。
+            ApplyNavRailLayout();
+            // 设置页可能修改了迷你播放条的信息优先级。
+            ApplyMiniPlayerLayout();
 
             // 从设置 / 编辑页返回时重新接管标题栏拖动区。
             try { Window.Current.SetTitleBar(AppTitleBar); } catch { }
@@ -959,6 +968,11 @@ namespace HyperMedia_Lite
 
         private void Fullscreen_Click(object sender, RoutedEventArgs e)
         {
+            if (UwpCompat.IsMobile)
+            {
+                return;
+            }
+
             try
             {
                 var view = ApplicationView.GetForCurrentView();
@@ -974,6 +988,21 @@ namespace HyperMedia_Lite
                 ImmersiveTitleBar.Apply(AppTitleBar, TitleBarRow);
             }
             catch { }
+        }
+
+        private void VolumeUp_Click(object sender, RoutedEventArgs e)
+        {
+            _viewModel.Volume = Math.Min(100, _viewModel.Volume + 10);
+        }
+
+        private void VolumeDown_Click(object sender, RoutedEventArgs e)
+        {
+            _viewModel.Volume = Math.Max(0, _viewModel.Volume - 10);
+        }
+
+        private void Mute_Click(object sender, RoutedEventArgs e)
+        {
+            _viewModel.Volume = 0;
         }
 
         private void ClosePlayer_Click(object sender, RoutedEventArgs e)
@@ -1103,9 +1132,70 @@ namespace HyperMedia_Lite
         private void OnWindowSizeChanged(object sender, Windows.UI.Core.WindowSizeChangedEventArgs e)
         {
             _viewModel.IsCompact = Window.Current.Bounds.Width < 641;
-            _viewModel.UpdateHomeLayoutWidth(Window.Current.Bounds.Width);
+            ApplyNavRailLayout();
+            ApplyMiniPlayerLayout();
             UpdateNowPlayingArtScale();
             UpdateLyricHighlight();
+        }
+
+        /// <summary>
+        /// 按设置决定左侧导航栏显示 / 收起；收起时在内容区标题旁补一个汉堡按钮，
+        /// 用来打开带文字的完整导航面板。
+        /// </summary>
+        private void ApplyNavRailLayout()
+        {
+            try
+            {
+                double windowWidth = Window.Current.Bounds.Width;
+                bool collapsed = NavRailSettings.IsCollapsed(
+                    NavRailSettings.Mode, windowWidth, UwpCompat.IsMobile);
+                double railWidth = collapsed ? 0 : 72;
+
+                RailColumn.Width = new GridLength(railWidth);
+                NavRail.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+                HeaderMenuButton.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
+                _viewModel.UpdateHomeLayoutWidth(windowWidth, railWidth);
+
+                if (collapsed && MenuOverlay.Visibility == Visibility.Visible)
+                {
+                    CloseMenu();
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 迷你播放条在窄屏按设置二选一：保留曲名与艺人，或隐藏曲名直接显示音量滑杆。
+        /// 宽屏空间充足时曲名与音量同时显示。
+        /// </summary>
+        private void ApplyMiniPlayerLayout()
+        {
+            try
+            {
+                double windowWidth = Window.Current.Bounds.Width;
+                bool wide = windowWidth >= 1024;
+                bool preferVolume = MiniPlayerSettings.PreferVolume(
+                    MiniPlayerSettings.Mode, windowWidth);
+                bool showTitle = wide || !preferVolume;
+                bool showVolume = wide || preferVolume;
+
+                PlayerTitlePanel.Visibility = showTitle ? Visibility.Visible : Visibility.Collapsed;
+                VolumePanel.Visibility = showVolume ? Visibility.Visible : Visibility.Collapsed;
+
+                // 只显示音量时把播放顺序按钮收进「更多」菜单，给滑杆留出空间。
+                ModeButtonHost.Visibility = showVolume && !showTitle
+                    ? Visibility.Collapsed
+                    : Visibility.Visible;
+
+                bool compact = windowWidth < 641;
+                VolumeValueText.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+                VolumeSlider.Width = compact ? (windowWidth < 420 ? 64 : 80) : 120;
+                VolumeSlider.Margin = compact ? new Thickness(8, 0, 0, 0) : new Thickness(12, 0, 0, 0);
+
+                MoreButton.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
+                PlayerOverflowButton.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+            }
+            catch { }
         }
 
         /// <summary>
@@ -1610,6 +1700,17 @@ namespace HyperMedia_Lite
             PhotoViewer.Source = fullImage;
             PhotoViewer.ResetView();
             SyncZoomSlider();
+
+            // 灯箱刚显示时布局可能还在稳定，稍后再居中一次；
+            // 若用户已经手动缩放（不再处于适应窗口）则不打扰。
+            await System.Threading.Tasks.Task.Delay(120);
+            if (loadId == _photoLoadId && PhotoOverlay.Visibility == Visibility.Visible
+                && PhotoViewer.IsAtFitZoom)
+            {
+                PhotoViewer.ResetView();
+                SyncZoomSlider();
+            }
+
             await LoadPhotoInfoAsync(item, loadId);
         }
 

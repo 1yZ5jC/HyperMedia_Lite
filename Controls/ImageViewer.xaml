@@ -22,6 +22,7 @@
                       IsVerticalScrollChainingEnabled="True"
                       ManipulationMode="All"
                       ViewChanged="Scroller_ViewChanged"
+                      SizeChanged="Scroller_SizeChanged"
                       DoubleTapped="Scroller_DoubleTapped"
                        
                       
