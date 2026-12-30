@@ -550,11 +550,37 @@ namespace HyperMedia_Lite.ViewModels
             _isInitialized = true;
             await _playlists.LoadAsync();
             await RefreshPlaylistsAsync();
+            // 启动即恢复图片磁贴：媒体库扫描（移动端可达数分钟）之前就先把磁贴推出去，
+            // 不等扫描，也不等用户离开前台。有缓存/紧急图时零解码立即生效。
+            await PushStartupTileAsync();
             // 先用本地缓存渲染主页，扫描完成后再替换为真实数据。
             await LoadHomeCacheAsync();
             await RefreshAsync();
             // 启动后停留主页，不再强制跳到音乐的专辑页。
             Select(NavTarget.Home);
+        }
+
+        /// <summary>启动时的图片磁贴恢复：图片轮播与「播放优先」（无播放任务时）立即用持久化缓存推送。</summary>
+        private async System.Threading.Tasks.Task PushStartupTileAsync()
+        {
+            try
+            {
+                var mode = TileService.Mode;
+                if (mode == TileMode.NowPlaying || mode == TileMode.Random) return;
+                if (mode == TileMode.PlaybackPriority && _playback.CurrentItem != null) return;
+                if (mode == TileMode.Photos)
+                {
+                    await StartPhotoTileAsync(useCacheIfReady: true, silent: true);
+                }
+                else
+                {
+                    await ApplyIdleTileAsync(silent: true);
+                }
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLog.WriteAlways("TILE", "startup tile push failed: " + ex.Message);
+            }
         }
 
         private void BuildNavItems()
@@ -624,11 +650,14 @@ namespace HyperMedia_Lite.ViewModels
             try
             {
                 var saved = await _library.RestoreAsync();
-                var scanned = await _library.ScanLibrariesAsync();
+
+                // 图片库最先扫描：图片磁贴只依赖图片文件，
+                // 移动端音乐库扫描可能耗时数分钟，磁贴不应等整库就绪才开始工作。
+                var photos = await _library.ScanPicturesAsync();
 
                 var merged = new List<MediaItem>();
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var item in saved.Concat(scanned))
+                foreach (var item in saved.Concat(photos))
                 {
                     if (seen.Add(item.Path))
                     {
@@ -636,14 +665,35 @@ namespace HyperMedia_Lite.ViewModels
                     }
                 }
 
+                // 图片文件一就绪就先填充媒体库并推送图片磁贴（此时尚未扫描音乐/视频）。
+                _allItems.Clear();
+                _allItems.AddRange(merged);
                 foreach (var item in merged)
                 {
-                    await item.LoadPropertiesAsync();
+                    item.IsFavorite = _favorites.Contains(item.Path);
+                }
+                ScheduleTileRefreshAfterLibraryLoaded();
+
+                // 再扫描音乐 / 视频库，合并进同一份媒体库列表。
+                var scanned = await _library.ScanLibrariesAsync();
+                foreach (var item in scanned)
+                {
+                    if (seen.Add(item.Path))
+                    {
+                        merged.Add(item);
+                    }
+                }
+                _allItems.Clear();
+                _allItems.AddRange(merged);
+                foreach (var item in merged)
+                {
                     item.IsFavorite = _favorites.Contains(item.Path);
                 }
 
-                _allItems.Clear();
-                _allItems.AddRange(merged);
+                foreach (var item in merged)
+                {
+                    await item.LoadPropertiesAsync();
+                }
 
                 // 把主页缓存产生的占位实例替换为扫描出的真实实例（按路径匹配），
                 // 同时清掉文件已失效的条目，避免卡片停留在无封面的占位状态。
@@ -677,9 +727,8 @@ namespace HyperMedia_Lite.ViewModels
                 UpdateStatus();
                 UpdateNavCounts();
             }
-            // 首次启动时媒体库尚未加载，不能在这里之前推送图片磁贴；
-            // 扫描完成后立即按当前磁贴模式应用/预热，修复移动端没有“退出应用”时机的问题。
-            ScheduleTileRefreshAfterLibraryLoaded();
+            // 磁贴刷新已在文件列表合并完成后立即触发（见上方），
+            // 不再等到属性加载与视图构建完成，移动端上图片磁贴可以提前数分钟可用。
         }
 
         private async Task AddFilesAsync()
@@ -1808,11 +1857,22 @@ namespace HyperMedia_Lite.ViewModels
                         }
                     }
                 }
-                else if (mode == TileMode.Photos && TileService.RotationInterval > 0
-                    && TileService.HasCachedPhotoTile)
+                else if (mode == TileMode.Photos)
                 {
-                    // 自定义间隔轮换依赖应用内定时器，离开前台时固定当前画面。
-                    TileService.ApplyCachedPhotoTile();
+                    if (TileService.RotationInterval > 0)
+                    {
+                        // 自定义间隔轮换依赖应用内定时器，离开前台时固定当前画面。
+                        if (!TileService.ApplyCachedOrEmergencyPhotoTile())
+                        {
+                            await ApplyIdleTileAsync(background: true, silent: true);
+                        }
+                    }
+                    else if (!TileService.HasCachedPhotoTile)
+                    {
+                        // 系统默认间隔：前台轮播推送可能还没来得及完成（进程即将冻结），
+                        // 必须在这里兜底推出图片，否则磁贴一直是启动前的旧内容。
+                        await ApplyIdleTileAsync(background: true, silent: true);
+                    }
                 }
             }
             catch (Exception ex)
@@ -1853,6 +1913,13 @@ namespace HyperMedia_Lite.ViewModels
                             await StartPhotoTileAsync(useCacheIfReady: true, silent: true);
                         }
                     }
+                    else
+                    {
+                        // 进入后台时可能打断了进行中的整组解码：回前台恢复完整图片磁贴
+                        //（缓存与来源一致时零解码，仅重推）。
+                        _tileNowPlaying = false;
+                        await StartPhotoTileAsync(useCacheIfReady: true, silent: true);
+                    }
                 }
                 else if (mode == TileMode.Photos)
                 {
@@ -1880,6 +1947,42 @@ namespace HyperMedia_Lite.ViewModels
         public void NotifyTileIntervalChanged()
         {
             _ = ApplyTileIntervalChangeAsync();
+        }
+
+        /// <summary>设置页调整磁贴图片数量后：缓存按新数量重新解码并重新应用/预热。</summary>
+        public void NotifyTileImageCountChanged()
+        {
+            _ = ApplyTileImageCountChangeAsync();
+        }
+
+        private async System.Threading.Tasks.Task ApplyTileImageCountChangeAsync()
+        {
+            try
+            {
+                // 数量变了，来源键随之变化，缓存需按新数量重新生成。
+                TileService.InvalidatePhotoCache();
+                var mode = TileService.Mode;
+                if (mode == TileMode.Photos)
+                {
+                    await StartPhotoTileAsync(useCacheIfReady: true, silent: true);
+                }
+                else if (mode == TileMode.PlaybackPriority)
+                {
+                    if (_playback.CurrentItem == null)
+                    {
+                        await ApplyIdleTileAsync(background: IsInBackground, silent: true);
+                    }
+                    else
+                    {
+                        // 播放中不打断正在播放磁贴：按新数量重建回落缓存即可。
+                        await PrewarmIdlePhotoTileAsync();
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLog.WriteAlways("TILE", "tile image count change failed: " + ex.Message);
+            }
         }
 
         private async System.Threading.Tasks.Task ApplyTileIntervalChangeAsync()
@@ -1917,11 +2020,7 @@ namespace HyperMedia_Lite.ViewModels
         {
             try
             {
-                if (TileService.Mode == TileMode.Photos && TileService.RotationInterval > 0
-                    && TileService.HasCachedPhotoTile)
-                {
-                    TileService.ApplyCachedPhotoTile();
-                }
+                // ApplyIdleTileAsync 已同时覆盖「播放优先」与「图片轮播」的挂起兜底（缓存→紧急单图→单张解码）。
                 await ApplyIdleTileAsync(force: true, silent: true);
             }
             catch (Exception ex)
@@ -1961,18 +2060,19 @@ namespace HyperMedia_Lite.ViewModels
                         // 缓存与当前收藏/图片列表一致时直接复用，否则重新解码（例如收藏变化后）。
                         await StartPhotoTileAsync(useCacheIfReady: true, silent: true);
                     }
-                    else if (TileService.HasCachedPhotoTile)
+                    else
                     {
+                        // 库里没有图片：用持久化缓存 / 紧急单图恢复磁贴。
                         if (TileService.RotationInterval > 0)
                         {
                             if (!await TileService.ResumeTimedRotationFromCacheAsync())
                             {
-                                TileService.ApplyCachedPhotoTile();
+                                TileService.ApplyCachedOrEmergencyPhotoTile();
                             }
                         }
                         else
                         {
-                            TileService.ApplyCachedPhotoTile();
+                            TileService.ApplyCachedOrEmergencyPhotoTile();
                         }
                     }
                 }
@@ -2057,41 +2157,26 @@ namespace HyperMedia_Lite.ViewModels
         }
 
         /// <summary>
-        /// 无播放任务 / 离开前台 / 应用退出时显示图片磁贴。
+        /// 无播放任务 / 离开前台 / 应用退出时显示图片磁贴。「播放优先」与「图片轮播」模式都适用。
         /// background=true 时走快速缓存路径（移动端进入后台/暂停时使用）；force=true 用于真正退出，不再补推正在播放。
         /// </summary>
         public async System.Threading.Tasks.Task ApplyIdleTileAsync(
             bool force = false, bool background = false, bool silent = false)
         {
-            if (TileService.Mode != TileMode.PlaybackPriority) return;
+            var mode = TileService.Mode;
+            if (mode != TileMode.PlaybackPriority && mode != TileMode.Photos) return;
             // 生成图片期间用户可能已经开始播放：此时必须放弃回落，否则会覆盖正在播放磁贴。
             // force 用于应用退出：即使队列还有文件，也要切回图片磁贴。
-            if (!force && !background && _playback.CurrentItem != null) return;
+            if (mode == TileMode.PlaybackPriority && !force && !background && _playback.CurrentItem != null) return;
             _tileNowPlaying = false;
             try
             {
                 if (background || force)
                 {
-                    if (TileService.HasCachedPhotoTile)
-                    {
-                        TileService.ApplyCachedPhotoTile();
-                    }
-                    else
-                    {
-                        var chosen = GetPreferredTilePhotos();
-                        if (TileService.RotationInterval > 0 && chosen.Count > 0)
-                        {
-                            // 自定义间隔在后台/退出时应固定为单张静态图：先解码并落盘缓存
-                            //（首张就绪即推预览），再套用缓存推送，不启动应用内计时器。
-                            await TileService.PreparePhotoTileCacheAsync(chosen, pushPreview: true);
-                            TileService.ApplyCachedPhotoTile();
-                        }
-                        else
-                        {
-                            // 系统默认间隔：useCacheIfReady 让等待锁期间由预热完成的缓存可直接复用。
-                            await StartPhotoTileAsync(useCacheIfReady: true, silent: silent);
-                        }
-                    }
+                    // 后台/挂起只有数秒执行期（Windows 10 Mobile 上尤其紧张），
+                    // 在期限内解码整组轮播图必然超时，进程冻结后推送永远不会执行。
+                    // PushIdlePhotoTileAsync 三级兜底：缓存 → 紧急单图 → 最多现场解码一张。
+                    await TileService.PushIdlePhotoTileAsync(GetPreferredTilePhotos());
                 }
                 else
                 {
@@ -2100,9 +2185,10 @@ namespace HyperMedia_Lite.ViewModels
                 }
             }
             catch { }
-            // 生成图片期间如果开始/恢复播放，立即把磁贴切回正在播放，避免被图片覆盖；
+            // 生成图片期间如果开始/恢复播放，立即把磁贴切回正在播放，避免被图片覆盖（仅播放优先模式）；
             // 退出时（force）即使队列还有文件也不要补推正在播放，否则刚切好的图片磁贴会被覆盖。
-            if (!force && _playback.CurrentItem != null && (!background || _playback.IsPlaying))
+            if (mode == TileMode.PlaybackPriority && !force
+                && _playback.CurrentItem != null && (!background || _playback.IsPlaying))
             {
                 _tileNowPlaying = true;
                 await TileService.UpdateNowPlayingAsync(_playback.CurrentItem, _playback.IsPlaying);
@@ -2142,20 +2228,24 @@ namespace HyperMedia_Lite.ViewModels
             var chosen = GetPreferredTilePhotos();
             if (chosen.Count == 0)
             {
-                // 媒体库尚未加载/无照片但已有缓存时，保留上次的图片磁贴。
-                if (useCacheIfReady && TileService.HasCachedPhotoTile)
+                // 媒体库尚未加载/无照片：用持久化缓存恢复轮播，缓存也没有时退而推送紧急单图。
+                if (useCacheIfReady)
                 {
-                    if (TileService.RotationInterval > 0)
+                    if (TileService.RotationInterval > 0
+                        && await TileService.ResumeTimedRotationFromCacheAsync())
                     {
-                        if (await TileService.ResumeTimedRotationFromCacheAsync()) return;
+                        return;
                     }
-                    else
+                    if (TileService.ApplyCachedOrEmergencyPhotoTile())
                     {
-                        TileService.ApplyCachedPhotoTile();
                         return;
                     }
                 }
-                if (!silent) StatusMessage = "媒体库里没有可用图片";
+                if (!silent)
+                {
+                    StatusMessage = "媒体库里没有可用图片";
+                    Helpers.DebugLog.WriteAlways("TILE", "no photos available for tile (library empty?)");
+                }
                 return;
             }
 
@@ -2168,7 +2258,7 @@ namespace HyperMedia_Lite.ViewModels
                 }
                 else
                 {
-                    StatusMessage = $"已将 {Math.Min(chosen.Count, 12)} 张图片设为磁贴轮播（系统默认间隔）";
+                    StatusMessage = $"已将 {chosen.Count} 张图片设为磁贴轮播（系统默认间隔）";
                 }
             }
         }

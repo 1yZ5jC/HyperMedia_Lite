@@ -356,13 +356,13 @@
                            Foreground="{StaticResource TextPrimaryBrush}"/>
                 <Border Background="{StaticResource SurfaceBrush}" Padding="20" Margin="0,10,0,28">
                     <StackPanel>
-                        <TextBlock Text="磁贴内容" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <TextBlock Text="磁贴内容（默认「播放优先」）" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
                         <ComboBox x:Name="TileModeCombo" Width="200" Margin="0,8,0,0"
                                   SelectionChanged="TileModeCombo_SelectionChanged">
+                            <ComboBoxItem Content="播放优先（默认）" Tag="PlaybackPriority"/>
                             <ComboBoxItem Content="正在播放" Tag="NowPlaying"/>
                             <ComboBoxItem Content="图片轮播" Tag="Photos"/>
                             <ComboBoxItem Content="两者随机" Tag="Random"/>
-                            <ComboBoxItem Content="播放优先" Tag="PlaybackPriority"/>
                         </ComboBox>
                         <TextBlock Text="播放优先：播放时显示正在播放，无播放任务、离开前台或退出后显示图片；应用回到前台会恢复正在播放磁贴。随机模式每次切歌随机切换"
                                    FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"/>
@@ -379,6 +379,23 @@
                             <ComboBoxItem Content="60 秒" Tag="60"/>
                         </ComboBox>
                         <TextBlock Text="自定义间隔只在应用运行时生效，离开应用时固定当前画面、回到前台后继续；系统默认由 Windows 控制节奏，关闭或挂起应用后仍轮播"
+                                   FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <TextBlock Text="磁贴图片数量" FontSize="12" Margin="0,12,0,0"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <ComboBox x:Name="TileImageCountCombo" Width="200" Margin="0,6,0,0"
+                                  SelectionChanged="TileImageCountCombo_SelectionChanged"
+                                  AutomationProperties.Name="磁贴图片数量">
+                            <ComboBoxItem Content="1 张" Tag="1"/>
+                            <ComboBoxItem Content="3 张" Tag="3"/>
+                            <ComboBoxItem Content="5 张" Tag="5"/>
+                            <ComboBoxItem Content="8 张" Tag="8"/>
+                            <ComboBoxItem Content="12 张（默认）" Tag="12"/>
+                            <ComboBoxItem Content="24 张" Tag="24"/>
+                            <ComboBoxItem Content="36 张" Tag="36"/>
+                            <ComboBoxItem Content="60 张" Tag="60"/>
+                        </ComboBox>
+                        <TextBlock Text="进入磁贴轮播的图片张数（收藏优先，不足时用全部图片补齐）；超过 12 张按 12 张一组经系统通知队列轮换；数量较大时首次生成更耗时"
                                    FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">

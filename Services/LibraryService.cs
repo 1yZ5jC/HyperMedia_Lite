@@ -49,7 +49,18 @@ namespace HyperMedia_Lite.Services
         }
 
         /// <summary>
-        /// 扫描音乐 / 视频 / 图片库，递归包含所有子文件夹。
+        /// 单独扫描图片库（供图片磁贴优先使用：磁贴只依赖图片文件，
+        /// 移动端整库扫描很慢，图片不应排在音乐/视频之后）。
+        /// </summary>
+        public async Task<List<MediaItem>> ScanPicturesAsync()
+        {
+            var items = new List<MediaItem>();
+            await ScanFolderAsync(KnownFolders.PicturesLibrary, items);
+            return items;
+        }
+
+        /// <summary>
+        /// 扫描音乐 / 视频库，递归包含所有子文件夹（图片库由 <see cref="ScanPicturesAsync"/> 单独负责）。
         /// 任何库被拒绝访问时跳过该库，不影响其他库。
         /// </summary>
         public async Task<List<MediaItem>> ScanLibrariesAsync()
@@ -57,7 +68,6 @@ namespace HyperMedia_Lite.Services
             var items = new List<MediaItem>();
             await ScanFolderAsync(KnownFolders.MusicLibrary, items);
             await ScanFolderAsync(KnownFolders.VideosLibrary, items);
-            await ScanFolderAsync(KnownFolders.PicturesLibrary, items);
             return items;
         }
 

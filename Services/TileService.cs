@@ -8,6 +8,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Windows.Storage;
 using Windows.Storage.FileProperties;
+using Windows.Graphics.Imaging;
 using Windows.UI.Notifications;
 using Windows.UI.Xaml;
 
@@ -29,6 +30,9 @@ namespace HyperMedia_Lite.Services
     {
         private const string TileImageFolder = "TileImages";
         private const string CurrentImage = "ms-appdata:///local/TileImages/nowplaying.png";
+        // 后台/退出快速回落专用的单张图片：不写入持久化轮播缓存列表，
+        // 避免只解码成功一张时把 12 张的缓存列表截断成 1 张。
+        private const string IdleImageName = "idle.png";
         private static string _currentTileTitle;
         private static string _currentTileArtist;
         private static bool? _currentTilePlaying;
@@ -37,18 +41,106 @@ namespace HyperMedia_Lite.Services
         private const string ModeKey = "TileMode";
         private const string PhotoTileImagesKey = "PhotoTileCacheImages";
         private const string PhotoTileSourceKey = "PhotoTileCacheSource";
+        private const string TileImageCountKey = "TileImageCount";
+
+        /// <summary>Photos 演示模板单条通知的图片上限（12 张）；超过部分按 12 张一组经通知队列轮换，最多 5 组。</summary>
+        public const int PerNotificationImages = 12;
+
+        /// <summary>磁贴轮播图片数量上限（5 组 × 12 张）。</summary>
+        public const int MaxTileImages = PerNotificationImages * 5;
+        // 紧急单图：历史上第一张成功解码的磁贴图。后台/重启后即使整组缓存尚未生成，也能零解码回落。
+        private const string EmergencyImageKey = "PhotoTileEmergencyImage";
         private static List<string> _photoTileImages = new List<string>();
         private static string _photoCacheSourceKey;
         private static bool _photoCacheLoaded;
         // 串行化缩略图生成，避免预热与显式推送互相覆盖 slideN.png。
         private static readonly SemaphoreSlim PhotoCacheLock = new SemaphoreSlim(1, 1);
         private static int _generation;
+        // 进行中的整组解码令牌：进入后台时取消，避免它占满挂起期限并长期持有缓存锁。
+        private static CancellationTokenSource _decodeCts = new CancellationTokenSource();
+
+        /// <summary>磁贴轮播图片数量（1–60；默认 12）。可在设置页调整。
+        /// 超过 12 张时按 12 张一组拆分为多条通知，经通知队列由系统轮换（自定义间隔则直接全量轮换）。</summary>
+        public static int TileImageCount
+        {
+            get
+            {
+                try
+                {
+                    object raw = ApplicationData.Current.LocalSettings.Values[TileImageCountKey];
+                    if (raw is int value && value >= 1 && value <= MaxTileImages)
+                    {
+                        return value;
+                    }
+                }
+                catch { }
+                return 12;
+            }
+            set
+            {
+                try
+                {
+                    int clamped = Math.Max(1, Math.Min(MaxTileImages, value));
+                    ApplicationData.Current.LocalSettings.Values[TileImageCountKey] = clamped;
+                }
+                catch { }
+            }
+        }
+
+        /// <summary>使持久化的图片磁贴缓存失效（图片数量等来源规则变化后需按新规则重新解码）。
+        /// 紧急单图保留，后台仍可零解码回落。</summary>
+        public static void InvalidatePhotoCache()
+        {
+            _photoTileImages = new List<string>();
+            _photoCacheSourceKey = null;
+            try { ApplicationData.Current.LocalSettings.Values.Remove(PhotoTileImagesKey); }
+            catch { }
+        }
 
         private static DispatcherTimer _rotationTimer;
         private static List<string> _rotationImages = new List<string>();
         private static int _rotationIndex;
 
         private static int NextGeneration() => ++_generation;
+
+        /// <summary>开始一次可取消的整组解码。必须在拿到 PhotoCacheLock 之后调用，保证取消的是当前持锁的解码。</summary>
+        private static CancellationToken BeginDecode()
+        {
+            _decodeCts = new CancellationTokenSource();
+            return _decodeCts.Token;
+        }
+
+        /// <summary>打断进行中的整组解码：进入后台/挂起时不再让它占用执行期限和缓存锁。</summary>
+        private static void CancelPendingDecodes()
+        {
+            try { _decodeCts.Cancel(); } catch { }
+        }
+
+        private static void SaveEmergencyImage(string uri)
+        {
+            try { ApplicationData.Current.LocalSettings.Values[EmergencyImageKey] = uri; }
+            catch { }
+        }
+
+        /// <summary>上一次成功解码的单张磁贴图（文件仍存在时），用于零解码的后台回落。</summary>
+        private static string GetEmergencyImage()
+        {
+            try
+            {
+                if (ApplicationData.Current.LocalSettings.Values.TryGetValue(EmergencyImageKey, out object raw)
+                    && raw is string uri && !string.IsNullOrEmpty(uri))
+                {
+                    string folder = Path.Combine(ApplicationData.Current.LocalFolder.Path, TileImageFolder);
+                    string name = Path.GetFileName(uri);
+                    if (!string.IsNullOrEmpty(name) && File.Exists(Path.Combine(folder, name)))
+                    {
+                        return uri;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
 
         private static void PushNowPlaying(string image, bool isPlaying, int generation)
         {
@@ -70,9 +162,9 @@ namespace HyperMedia_Lite.Services
                 {
                     object raw = ApplicationData.Current.LocalSettings.Values[ModeKey];
                     return raw is int value && Enum.IsDefined(typeof(TileMode), value)
-                        ? (TileMode)value : TileMode.NowPlaying;
+                        ? (TileMode)value : TileMode.PlaybackPriority;
                 }
-                catch { return TileMode.NowPlaying; }
+                catch { return TileMode.PlaybackPriority; }
             }
             set
             {
@@ -189,7 +281,7 @@ namespace HyperMedia_Lite.Services
         {
             return photos?
                 .Where(p => p != null && p.Kind == MediaKind.Photo && p.File != null)
-                .Take(12).ToList() ?? new List<MediaItem>();
+                .Take(TileImageCount).ToList() ?? new List<MediaItem>();
         }
 
         private static string BuildSourceKey(IEnumerable<MediaItem> photos)
@@ -197,25 +289,34 @@ namespace HyperMedia_Lite.Services
             return string.Join("|", photos.Select(p => p.Path ?? string.Empty));
         }
 
-        /// <summary>调用方必须已持有 PhotoCacheLock。单张失败时跳过，避免一张坏图导致整组磁贴失败。</summary>
+        /// <summary>调用方必须已持有 PhotoCacheLock。单张失败时跳过，避免一张坏图导致整组磁贴失败；
+        /// 取消令牌在每张之间检查，进入后台时可立即中止以让位给快速回落。</summary>
         private static async Task<List<string>> DecodeThumbnailsAsync(
-            List<MediaItem> list, string sourceKey, Action<string> onFirstImage = null)
+            List<MediaItem> list, string sourceKey, Action<string> onFirstImage, CancellationToken ct)
         {
             var images = new List<string>();
             for (int i = 0; i < list.Count; i++)
             {
+                ct.ThrowIfCancellationRequested();
                 try
                 {
                     string uri = await SaveThumbnailAsync(list[i], "slide" + i + ".png");
                     images.Add(uri);
-                    if (images.Count == 1 && onFirstImage != null)
+                    if (images.Count == 1)
                     {
-                        try { onFirstImage(uri); }
-                        catch { }
+                        // 首张就绪即持久化紧急图：之后无论进程是否在后台被冻结，
+                        // 下次进入后台/重启都能零解码回落出图片磁贴。
+                        SaveEmergencyImage(uri);
+                        if (onFirstImage != null)
+                        {
+                            try { onFirstImage(uri); }
+                            catch { }
+                        }
                     }
                 }
                 catch (Exception ex)
                 {
+                    if (ex is OperationCanceledException) throw;
                     Helpers.DebugLog.WriteAlways("TILE",
                         "thumbnail skipped (" + list[i].Title + "): " + ex.Message);
                 }
@@ -247,12 +348,12 @@ namespace HyperMedia_Lite.Services
         }
 
         /// <summary>
-        /// 预先解码并保存图片磁贴缩略图。
-        /// 供「播放优先」模式在播放期间预热；应用进入后台时可立即推送，无需在挂起期限内赶工。
-        /// pushPreview=true 时首张图就绪即推送静态预览，用于后台/挂起路径避免等待整组解码。
+        /// 预先解码并保存图片磁贴缩略图（前台调用）。
+        /// 供「播放优先」模式在播放期间 / 媒体库加载完成后预热；
+        /// 应用进入后台时可直接套用缓存推送，无需在挂起期限内赶工。
+        /// 后台/挂起路径请使用 <see cref="PushIdlePhotoTileAsync"/>，不要在期限内解码整组图片。
         /// </summary>
-        public static async Task<bool> PreparePhotoTileCacheAsync(
-            IEnumerable<MediaItem> photos, bool pushPreview = false)
+        public static async Task<bool> PreparePhotoTileCacheAsync(IEnumerable<MediaItem> photos)
         {
             var list = TakeTilePhotos(photos);
             if (list.Count == 0) return false;
@@ -261,19 +362,13 @@ namespace HyperMedia_Lite.Services
             await PhotoCacheLock.WaitAsync();
             try
             {
+                var ct = BeginDecode();
                 if (CacheMatchesSource(sourceKey))
                 {
                     Helpers.DebugLog.WriteAlways("TILE", "photo tile cache up to date");
                     return true;
                 }
-                int generation = _generation;
-                Action<string> onFirst = pushPreview
-                    ? new Action<string>(first =>
-                    {
-                        if (generation == _generation) PushSinglePhotoPreview(first);
-                    })
-                    : null;
-                var images = await DecodeThumbnailsAsync(list, sourceKey, onFirst);
+                var images = await DecodeThumbnailsAsync(list, sourceKey, null, ct);
                 Helpers.DebugLog.WriteAlways("TILE", "photo tile cache prepared, images=" + images.Count);
                 return true;
             }
@@ -286,6 +381,170 @@ namespace HyperMedia_Lite.Services
             {
                 PhotoCacheLock.Release();
             }
+        }
+
+        /// <summary>
+        /// 无播放任务时的图片磁贴快速回落（进入后台 / 挂起 / 退出路径专用），按优先级三级兜底：
+        /// 1) 完整轮播缓存 → 零解码直接套用；
+        /// 2) 紧急单图（历史会话成功解码过的第一张）→ 零解码推送单图磁贴；
+        /// 3) 什么都没有 → 现场解码一张（坏图快速跳过，最多尝试 3 张）推送并持久化为紧急图。
+        /// Windows 10 Mobile 上从 EnteredBackground/Suspending 到进程冻结只有数秒执行期，
+        /// 这里绝不现场解码整组图片，并且会先取消在途的整组解码，不让它占满期限、长期持有缓存锁。
+        /// 返回 true 表示磁贴已切换为图片。
+        /// </summary>
+        public static async Task<bool> PushIdlePhotoTileAsync(IEnumerable<MediaItem> photos)
+        {
+            // 进入后台/挂起：先打断进行中的整组解码，释放执行期限。
+            CancelPendingDecodes();
+
+            EnsurePhotoCacheLoaded();
+            if (_photoTileImages.Count > 0)
+            {
+                ApplyCachedPhotoTile();
+                return true;
+            }
+
+            string emergency = GetEmergencyImage();
+            if (emergency != null)
+            {
+                PushIdleSingleImage(emergency);
+                return true;
+            }
+
+            var list = TakeTilePhotos(photos);
+            if (list.Count == 0)
+            {
+                Helpers.DebugLog.WriteAlways("TILE",
+                    "idle tile fallback has no photos (library not ready or empty)");
+                return false;
+            }
+
+            await PhotoCacheLock.WaitAsync();
+            try
+            {
+                // 等锁期间前台路径可能已经生成缓存/紧急图，拿到锁后再查一次。
+                EnsurePhotoCacheLoaded();
+                if (_photoTileImages.Count > 0)
+                {
+                    ApplyCachedPhotoTile();
+                    return true;
+                }
+                emergency = GetEmergencyImage();
+                if (emergency != null)
+                {
+                    PushIdleSingleImage(emergency);
+                    return true;
+                }
+
+                var ct = BeginDecode();
+                int generation = NextGeneration();
+                StopTimedRotation();
+                _currentTileTitle = null;
+                _currentTileArtist = null;
+                _currentTilePlaying = null;
+                // 最多尝试 3 张：坏图通常立刻抛异常（不耗时），
+                // 而正常解码一张的耗时已接近挂起期限，不能无限制重试。
+                string uri = null;
+                foreach (var photo in list.Take(3))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        uri = await SaveThumbnailAsync(photo, IdleImageName);
+                        break;
+                    }
+                    catch (Exception ex)
+                    {
+                        Helpers.DebugLog.WriteAlways("TILE",
+                            "idle thumbnail skipped (" + photo.Title + "): " + ex.Message);
+                    }
+                }
+                if (uri == null || generation != _generation) return false;
+                SaveEmergencyImage(uri);
+                PushSinglePhotoPreview(uri);
+                Helpers.DebugLog.WriteAlways("TILE", "idle photo tile pushed from single decode");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLog.WriteAlways("TILE", "idle photo tile failed: " + ex.Message);
+                return false;
+            }
+            finally
+            {
+                PhotoCacheLock.Release();
+            }
+        }
+
+        /// <summary>推送一张已就绪的单图磁贴并作废在途推送（进入后台 / 紧急回落用）。</summary>
+        private static void PushIdleSingleImage(string image)
+        {
+            try
+            {
+                StopTimedRotation();
+                _currentTileTitle = null;
+                _currentTileArtist = null;
+                _currentTilePlaying = null;
+                NextGeneration();
+                PushSinglePhotoPreview(image);
+                Helpers.DebugLog.WriteAlways("TILE", "idle photo tile pushed (cached single image)");
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLog.WriteAlways("TILE", "idle single image push failed: " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// 用持久化缓存恢复图片磁贴；缓存为空时退而推送紧急单图。
+        /// 返回 true 表示已推送（调用方可据此跳过现场解码）。
+        /// </summary>
+        public static bool ApplyCachedOrEmergencyPhotoTile()
+        {
+            EnsurePhotoCacheLoaded();
+            if (_photoTileImages.Count > 0)
+            {
+                ApplyCachedPhotoTile();
+                return true;
+            }
+            string emergency = GetEmergencyImage();
+            if (emergency != null)
+            {
+                PushIdleSingleImage(emergency);
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 推送 Photos 演示模板轮播。不超过 12 张时推单条通知；
+        /// 超过时按 12 张一组拆分（最多 5 组 = 60 张），经通知队列由系统在各组之间轮换，
+        /// 组内图片仍由 Photos 演示模板自动轮播。自定义间隔（应用内计时器）不受此限制。
+        /// </summary>
+        private static void PushPhotosSlideshow(TileUpdater updater, List<string> images)
+        {
+            if (images.Count <= PerNotificationImages)
+            {
+                updater.EnableNotificationQueue(false);
+                updater.Clear();
+                var single = CreateNotification(BuildPhotosXml(images));
+                single.ExpirationTime = DateTimeOffset.Now.AddDays(7);
+                updater.Update(single);
+                return;
+            }
+
+            updater.EnableNotificationQueue(true);
+            updater.Clear();
+            int groups = Math.Min(5, (int)Math.Ceiling(images.Count / (double)PerNotificationImages));
+            for (int g = 0; g < groups; g++)
+            {
+                var group = images.Skip(g * PerNotificationImages).Take(PerNotificationImages).ToList();
+                if (group.Count == 0) break;
+                var notification = CreateNotification(BuildPhotosXml(group));
+                notification.ExpirationTime = DateTimeOffset.Now.AddDays(7);
+                updater.Update(notification);
+            }
+            Helpers.DebugLog.WriteAlways("TILE", "photo slideshow queue pushed, groups=" + groups);
         }
 
         /// <summary>用上次已生成的图片重新推送磁贴，避免重复解码原图。</summary>
@@ -310,11 +569,19 @@ namespace HyperMedia_Lite.Services
                 _currentTilePlaying = null;
                 NextGeneration();
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication();
-                updater.EnableNotificationQueue(false);
-                string xml = RotationInterval > 0 ? BuildSingleImageXml(primary) : BuildPhotosXml(images);
-                var notification = CreateNotification(xml);
-                notification.ExpirationTime = DateTimeOffset.Now.AddDays(7);
-                updater.Update(notification);
+                if (RotationInterval > 0)
+                {
+                    // 自定义间隔：后台/离开前台时固定当前画面为单张。
+                    updater.EnableNotificationQueue(false);
+                    var pinned = CreateNotification(BuildSingleImageXml(primary));
+                    pinned.ExpirationTime = DateTimeOffset.Now.AddDays(7);
+                    updater.Update(pinned);
+                }
+                else
+                {
+                    // 系统默认间隔：完整轮播（超过 12 张时分组经通知队列轮换）。
+                    PushPhotosSlideshow(updater, images);
+                }
                 Helpers.DebugLog.WriteAlways("TILE", "cached photo tile applied, images=" + images.Count);
             }
             catch (Exception ex)
@@ -432,6 +699,7 @@ namespace HyperMedia_Lite.Services
                 await PhotoCacheLock.WaitAsync();
                 try
                 {
+                    var ct = BeginDecode();
                     if (useCacheIfReady && CacheMatchesSource(sourceKey))
                     {
                         images = new List<string>(_photoTileImages);
@@ -441,7 +709,7 @@ namespace HyperMedia_Lite.Services
                         images = await DecodeThumbnailsAsync(list, sourceKey, first =>
                         {
                             if (generation == _generation) PushSinglePhotoPreview(first);
-                        });
+                        }, ct);
                     }
                 }
                 finally
@@ -451,13 +719,8 @@ namespace HyperMedia_Lite.Services
 
                 if (generation != _generation) return;
 
-                var notification = CreateNotification(BuildPhotosXml(images));
-                notification.ExpirationTime = DateTimeOffset.Now.AddDays(7);
-
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication();
-                updater.EnableNotificationQueue(false);
-                updater.Clear();
-                updater.Update(notification);
+                PushPhotosSlideshow(updater, images);
 
                 Helpers.DebugLog.WriteAlways("TILE", "photo tile pushed, images=" + images.Count);
             }
@@ -486,6 +749,7 @@ namespace HyperMedia_Lite.Services
                 await PhotoCacheLock.WaitAsync();
                 try
                 {
+                    var ct = BeginDecode();
                     if (useCacheIfReady && CacheMatchesSource(sourceKey))
                     {
                         images = new List<string>(_photoTileImages);
@@ -495,7 +759,7 @@ namespace HyperMedia_Lite.Services
                         images = await DecodeThumbnailsAsync(list, sourceKey, first =>
                         {
                             if (generation == _generation) PushSinglePhotoPreview(first);
-                        });
+                        }, ct);
                     }
                 }
                 finally
@@ -708,12 +972,33 @@ namespace HyperMedia_Lite.Services
                 TileImageFolder, CreationCollisionOption.OpenIfExists);
             var file = await folder.CreateFileAsync(name, CreationCollisionOption.ReplaceExisting);
 
+            try
+            {
+                long size = await WriteShellThumbnailAsync(item, file);
+                Helpers.DebugLog.WriteAlways("TILE", "thumbnail " + name + " size=" + size);
+            }
+            catch (Exception ex)
+            {
+                // 系统缩略图服务失败或返回空流时（Windows 10 Mobile 对图片并不总是可靠），
+                // 直接解码原图重编码为 PNG，保证磁贴一定有可用图片。
+                Helpers.DebugLog.WriteAlways("TILE",
+                    "shell thumbnail failed (" + item.Title + "): " + ex.Message + ", falling back to decoder");
+                await WriteDecodedImageAsync(item, file);
+                Helpers.DebugLog.WriteAlways("TILE", "thumbnail " + name + " decoded from source");
+            }
+            return "ms-appdata:///local/" + TileImageFolder + "/" + name;
+        }
+
+        /// <summary>走系统缩略图服务取图。失败或空流时抛异常，由调用方走解码器兜底。</summary>
+        private static async Task<long> WriteShellThumbnailAsync(MediaItem item, StorageFile file)
+        {
             ThumbnailMode mode = item.Kind == MediaKind.Audio ? ThumbnailMode.MusicView
                 : item.Kind == MediaKind.Video ? ThumbnailMode.VideosView : ThumbnailMode.PicturesView;
 
             using (var thumbnail = await item.File.GetThumbnailAsync(mode, 400, ThumbnailOptions.ResizeThumbnail))
             {
-                if (thumbnail == null)
+                // 移动端冷缩略图缓存下可能返回空流：0 字节文件会让磁贴渲染成空白，按失败处理。
+                if (thumbnail == null || thumbnail.Size == 0)
                 {
                     throw new InvalidOperationException("thumbnail unavailable");
                 }
@@ -722,10 +1007,45 @@ namespace HyperMedia_Lite.Services
                 {
                     output.SetLength(0);
                     await input.CopyToAsync(output);
-                    Helpers.DebugLog.WriteAlways("TILE", "thumbnail " + name + " size=" + output.Position);
+                    if (output.Position == 0)
+                    {
+                        throw new InvalidOperationException("thumbnail stream empty");
+                    }
+                    return output.Position;
                 }
             }
-            return "ms-appdata:///local/" + TileImageFolder + "/" + name;
+        }
+
+        /// <summary>解码兜底：不依赖系统缩略图缓存，直接解码原文件并重编码为 ≤400px 的 PNG。</summary>
+        private static async Task WriteDecodedImageAsync(MediaItem item, StorageFile file)
+        {
+            using (var source = await item.File.OpenAsync(FileAccessMode.Read))
+            {
+                var decoder = await BitmapDecoder.CreateAsync(source);
+                uint width = decoder.OrientedPixelWidth;
+                uint height = decoder.OrientedPixelHeight;
+                uint targetWidth = width > 400 ? 400 : width;
+                uint targetHeight = targetWidth == width
+                    ? height
+                    : Math.Max(1u, (uint)(height * targetWidth / Math.Max(1u, width)));
+                var transform = new BitmapTransform
+                {
+                    ScaledWidth = targetWidth,
+                    ScaledHeight = targetHeight,
+                    InterpolationMode = BitmapInterpolationMode.Fant
+                };
+                var pixelData = await decoder.GetPixelDataAsync(
+                    BitmapPixelFormat.Rgba8, BitmapAlphaMode.Premultiplied, transform,
+                    ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
+                using (var output = await file.OpenAsync(FileAccessMode.ReadWrite))
+                {
+                    output.Size = 0;
+                    var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, output);
+                    encoder.SetPixelData(BitmapPixelFormat.Rgba8, BitmapAlphaMode.Premultiplied,
+                        targetWidth, targetHeight, 96.0, 96.0, pixelData.DetachPixelData());
+                    await encoder.FlushAsync();
+                }
+            }
         }
 
         private static TileNotification CreateNotification(string xml)

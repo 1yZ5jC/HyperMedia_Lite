@@ -85,6 +85,16 @@ namespace HyperMedia_Lite
                 }
             }
 
+            string tileImageCount = TileService.TileImageCount.ToString();
+            foreach (var item in TileImageCountCombo.Items)
+            {
+                if (item is ComboBoxItem countItem && countItem.Tag is string countTag && countTag == tileImageCount)
+                {
+                    TileImageCountCombo.SelectedItem = countItem;
+                    break;
+                }
+            }
+
             string transition = PhotoViewerSettings.Transition;
             foreach (var item in TransitionCombo.Items)
             {
@@ -162,6 +172,9 @@ namespace HyperMedia_Lite
             if (HomeThumbnailCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag
                 && Enum.TryParse(tag, out HomeThumbnailShape shape))
             {
+                // 构造页面同步当前值也会触发本事件：值未变化时不落盘，
+                // 否则仅打开一次设置页就会把当时的默认值永久持久化，掩盖后续默认值的调整。
+                if (HomeThumbnailSettings.Shape == shape) return;
                 HomeThumbnailSettings.Shape = shape;
                 DebugLog.Write("UI", $"home thumbnail shape -> {shape}");
             }
@@ -172,6 +185,8 @@ namespace HyperMedia_Lite
             if (HomeThumbnailFitCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag
                 && Enum.TryParse(tag, out HomeThumbnailFit fit))
             {
+                // 同上：同步当前值触发的事件不落盘。
+                if (HomeThumbnailSettings.Fit == fit) return;
                 HomeThumbnailSettings.Fit = fit;
                 DebugLog.Write("UI", $"home thumbnail fit -> {fit}");
             }
@@ -255,6 +270,18 @@ namespace HyperMedia_Lite
                 if (TileService.RotationInterval == seconds) return;
                 TileService.RotationInterval = seconds;
                 _viewModel.NotifyTileIntervalChanged();
+            }
+        }
+
+        private void TileImageCountCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (TileImageCountCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag
+                && int.TryParse(tag, out int count))
+            {
+                // 构造页面同步当前值也会触发本事件：值未变化时不重新生成磁贴。
+                if (TileService.TileImageCount == count) return;
+                TileService.TileImageCount = count;
+                _viewModel.NotifyTileImageCountChanged();
             }
         }
 

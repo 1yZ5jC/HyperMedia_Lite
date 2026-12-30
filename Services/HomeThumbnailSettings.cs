@@ -10,7 +10,7 @@ namespace HyperMedia_Lite.Services
     public enum HomeThumbnailShape
     {
         Rectangle, // 长方形（4:3，64×48）
-        Square     // 正方形（48×48）
+        Square     // 正方形（48×48，默认）
     }
 
     /// <summary>主页卡片图片在缩略图容器内的填充方式。</summary>
@@ -22,14 +22,16 @@ namespace HyperMedia_Lite.Services
 
     /// <summary>
     /// 主页缩略图设置（持久化到 LocalSettings）：
-    /// 容器形状（长方形 / 正方形）与图片填充方式（裁剪填满 / 保留原始比例）。
+    /// 容器形状（默认正方形，可切换 4:3 长方形）与图片填充方式（裁剪填满 / 保留原始比例）。
     /// 以 App.xaml 资源 HomeThumbSettings 的形式暴露绑定属性，
     /// 主页卡片模板通过 {Binding Source={StaticResource HomeThumbSettings}} 实时响应切换；
     /// 占位首字母与缩略图共用同一个尺寸容器，因此两种形状下都会在对应区域内居中。
     /// </summary>
     public sealed class HomeThumbnailSettings : BindableBase
     {
-        private const string ShapeKey = "HomeThumbnailShape";
+        // 键名带版本后缀：旧版设置页会在打开设置时把当时的默认值（Rectangle）无条件写入旧键，
+        // 导致新默认值（Square）永远被旧数据覆盖；换新键使旧污染数据失效，默认立即生效。
+        private const string ShapeKey = "HomeThumbnailShape.v2";
         private const string FitKey = "HomeThumbnailFit";
 
         private const double RectWidth = 64;
@@ -40,7 +42,7 @@ namespace HyperMedia_Lite.Services
 
         private static HomeThumbnailSettings _instance;
 
-        private HomeThumbnailShape _shape = HomeThumbnailShape.Rectangle;
+        private HomeThumbnailShape _shape = HomeThumbnailShape.Square;
         private HomeThumbnailFit _fit = HomeThumbnailFit.Crop;
 
         public HomeThumbnailSettings()
@@ -64,7 +66,7 @@ namespace HyperMedia_Lite.Services
                     }
                 }
                 catch { }
-                return HomeThumbnailShape.Rectangle;
+                return HomeThumbnailShape.Square;
             }
             set
             {
