@@ -364,8 +364,8 @@
                             <ComboBoxItem Content="两者随机" Tag="Random"/>
                             <ComboBoxItem Content="播放优先" Tag="PlaybackPriority"/>
                         </ComboBox>
-                        <TextBlock Text="播放优先：播放时显示正在播放，无播放任务或退出后显示图片；随机模式每次切歌随机切换"
-                                   FontSize="11" Margin="0,6,0,0" Foreground="{StaticResource TextSecondaryBrush}"/>
+                        <TextBlock Text="播放优先：播放时显示正在播放，无播放任务、离开前台或退出后显示图片；应用回到前台会恢复正在播放磁贴。随机模式每次切歌随机切换"
+                                   FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"/>
                         <TextBlock Text="「正在播放」磁贴随切歌自动更新；图片轮播优先使用收藏图片"
                                    FontSize="12" Margin="0,12,0,0" Foreground="{StaticResource TextSecondaryBrush}"/>
                         <TextBlock Text="轮播间隔" FontSize="12" Margin="0,12,0,0"
@@ -378,7 +378,7 @@
                             <ComboBoxItem Content="30 秒" Tag="30"/>
                             <ComboBoxItem Content="60 秒" Tag="60"/>
                         </ComboBox>
-                        <TextBlock Text="自定义间隔只在应用运行时生效；系统默认由 Windows 控制节奏，关闭应用后仍轮播"
+                        <TextBlock Text="自定义间隔只在应用运行时生效，离开应用时固定当前画面、回到前台后继续；系统默认由 Windows 控制节奏，关闭或挂起应用后仍轮播"
                                    FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">

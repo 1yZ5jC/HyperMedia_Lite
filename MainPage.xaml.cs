@@ -1549,7 +1549,7 @@ namespace HyperMedia_Lite
         {
             var item = ContextItem(sender);
             if (item == null) return;
-            await TileService.StartPhotoSlideshowAsync(new[] { item });
+            await _viewModel.SetPhotoTileAsync(new[] { item });
         }
 
         private void ContextFavorite_Click(object sender, RoutedEventArgs e)
@@ -1857,7 +1857,7 @@ namespace HyperMedia_Lite
             PhotoTileButton.IsEnabled = false;
             try
             {
-                await TileService.StartPhotoSlideshowAsync(_photoItems);
+                await _viewModel.SetPhotoTileAsync(_photoItems);
             }
             catch { }
             finally

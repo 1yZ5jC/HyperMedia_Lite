@@ -17,9 +17,6 @@ namespace HyperMedia_Lite
     {
         private static MainViewModel _mainViewModel;
 
-        /// <summary>应用是否处于后台（用于后台音频的内存/状态管理）。</summary>
-        private bool _isInBackgroundMode;
-
         /// <summary>从编辑器返回时需要恢复的图片灯箱项。</summary>
         public static Models.MediaItem PhotoToRestore { get; set; }
 
@@ -85,7 +82,6 @@ namespace HyperMedia_Lite
                 }
                 Window.Current.Activate();
                 LogStartup("window activated");
-                _ = MainViewModel.ApplyIdleTileAsync();
             }
         }
 
@@ -99,7 +95,6 @@ namespace HyperMedia_Lite
             rootFrame.Navigate(typeof(MainPage), e.Files);
             Window.Current.Activate();
             HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("OnFileActivated navigated with files");
-            _ = MainViewModel.ApplyIdleTileAsync();
         }
 
         private Frame EnsureRootFrame()
@@ -158,16 +153,31 @@ namespace HyperMedia_Lite
         /// </summary>
         /// <param name="sender">挂起的请求的源。</param>
         /// <param name="e">有关挂起请求的详细信息。</param>
-        private void App_EnteredBackground(object sender, EnteredBackgroundEventArgs e)
+        private async void App_EnteredBackground(object sender, EnteredBackgroundEventArgs e)
         {
-            // 后台音频由 manifest 的 backgroundMediaPlayback 能力维持，
-            // 这里只标记状态，不做长时间工作，也不暂停播放。
-            _isInBackgroundMode = true;
+            // 后台音频由 manifest 的 backgroundMediaPlayback 能力维持，不暂停播放。
+            // Windows 10 Mobile 通常没有桌面式“关闭应用”，离开前台后应用直接挂起/常驻后台；
+            // 因此在 EnteredBackground 就用已缓存的图片执行「播放优先」的图片磁贴回落，
+            // 不再只依赖 OnSuspending 的 5 秒挂起期限去现场解码缩略图。
+            var deferral = e.GetDeferral();
+            try
+            {
+                await MainViewModel.OnEnteredBackgroundAsync();
+            }
+            catch { }
+            finally
+            {
+                deferral.Complete();
+            }
         }
 
         private void App_LeavingBackground(object sender, LeavingBackgroundEventArgs e)
         {
-            _isInBackgroundMode = false;
+            try
+            {
+                _ = MainViewModel.OnLeavingBackgroundAsync();
+            }
+            catch { }
         }
 
         private async void OnSuspending(object sender, SuspendingEventArgs e)
@@ -178,7 +188,7 @@ namespace HyperMedia_Lite
             // 播放优先模式下，退出时把磁贴切回图片（队列还在也要切）。
             try
             {
-                await MainViewModel.ApplyIdleTileAsync(force: true);
+                await MainViewModel.OnSuspendingAsync();
             }
             catch { }
             deferral.Complete();

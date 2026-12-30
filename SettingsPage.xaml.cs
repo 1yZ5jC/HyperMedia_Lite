@@ -241,6 +241,8 @@ namespace HyperMedia_Lite
             if (TileModeCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag
                 && Enum.TryParse(tag, out TileMode mode))
             {
+                // 构造页面同步当前值时会触发 SelectionChanged，模式未变化时不重复推送磁贴。
+                if (TileService.Mode == mode) return;
                 _viewModel.SetTileModeCommand.Execute(mode);
             }
         }
@@ -250,7 +252,9 @@ namespace HyperMedia_Lite
             if (TileIntervalCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag
                 && int.TryParse(tag, out int seconds))
             {
+                if (TileService.RotationInterval == seconds) return;
                 TileService.RotationInterval = seconds;
+                _viewModel.NotifyTileIntervalChanged();
             }
         }
 

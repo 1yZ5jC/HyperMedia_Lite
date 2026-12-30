@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices.WindowsRuntime;
+using System.Threading;
 using System.Threading.Tasks;
 using Windows.Storage;
 using Windows.Storage.FileProperties;
@@ -30,11 +31,22 @@ namespace HyperMedia_Lite.Services
         private const string CurrentImage = "ms-appdata:///local/TileImages/nowplaying.png";
         private static string _currentTileTitle;
         private static string _currentTileArtist;
+        private static bool? _currentTilePlaying;
 
         private const string IntervalKey = "PhotoTileIntervalSeconds";
         private const string ModeKey = "TileMode";
+        private const string PhotoTileImagesKey = "PhotoTileCacheImages";
+        private const string PhotoTileSourceKey = "PhotoTileCacheSource";
         private static List<string> _photoTileImages = new List<string>();
+        private static string _photoCacheSourceKey;
+        private static bool _photoCacheLoaded;
+        // 串行化缩略图生成，避免预热与显式推送互相覆盖 slideN.png。
+        private static readonly SemaphoreSlim PhotoCacheLock = new SemaphoreSlim(1, 1);
         private static int _generation;
+
+        private static DispatcherTimer _rotationTimer;
+        private static List<string> _rotationImages = new List<string>();
+        private static int _rotationIndex;
 
         private static int NextGeneration() => ++_generation;
 
@@ -45,6 +57,7 @@ namespace HyperMedia_Lite.Services
             updater.EnableNotificationQueue(false);
             updater.Clear();
             updater.Update(CreateNotification(BuildXml(image, isPlaying, true)));
+            _currentTilePlaying = isPlaying;
             Helpers.DebugLog.WriteAlways("TILE", "now playing tile pushed");
         }
 
@@ -71,30 +84,244 @@ namespace HyperMedia_Lite.Services
             }
         }
 
-        public static bool HasCachedPhotoTile => _photoTileImages.Count > 0;
+        public static bool HasCachedPhotoTile
+        {
+            get
+            {
+                EnsurePhotoCacheLoaded();
+                return _photoTileImages.Count > 0;
+            }
+        }
+
+        /// <summary>把已生成的图片列表持久化，应用重启或后台挂起后仍可直接复用。</summary>
+        private static void SavePhotoCache(List<string> images, string sourceKey)
+        {
+            _photoTileImages = new List<string>(images);
+            _photoCacheSourceKey = sourceKey;
+            _photoCacheLoaded = true;
+            try
+            {
+                var values = ApplicationData.Current.LocalSettings.Values;
+                values[PhotoTileImagesKey] = string.Join("|", images);
+                values[PhotoTileSourceKey] = sourceKey ?? string.Empty;
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLog.WriteAlways("TILE", "save photo cache list failed: " + ex.Message);
+            }
+        }
+
+        private static void EnsurePhotoCacheLoaded()
+        {
+            if (_photoCacheLoaded) return;
+            _photoCacheLoaded = true;
+            try
+            {
+                var values = ApplicationData.Current.LocalSettings.Values;
+                if (values.TryGetValue(PhotoTileSourceKey, out object sourceRaw)
+                    && sourceRaw is string sourceText && sourceText.Length > 0)
+                {
+                    _photoCacheSourceKey = sourceText;
+                }
+                if (!values.TryGetValue(PhotoTileImagesKey, out object raw)
+                    || !(raw is string text) || string.IsNullOrEmpty(text))
+                {
+                    return;
+                }
+
+                string folder = Path.Combine(ApplicationData.Current.LocalFolder.Path, TileImageFolder);
+                var restored = new List<string>();
+                foreach (string uri in text.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    string name = Path.GetFileName(uri);
+                    if (!string.IsNullOrEmpty(name) && File.Exists(Path.Combine(folder, name)))
+                    {
+                        restored.Add(uri);
+                    }
+                }
+                if (restored.Count > 0)
+                {
+                    _photoTileImages = restored;
+                }
+                else
+                {
+                    _photoCacheSourceKey = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLog.WriteAlways("TILE", "restore photo cache list failed: " + ex.Message);
+            }
+        }
+
+        private static string TileFolderPath =>
+            Path.Combine(ApplicationData.Current.LocalFolder.Path, TileImageFolder);
+
+        private static bool CacheMatchesSource(string sourceKey)
+        {
+            EnsurePhotoCacheLoaded();
+            if (_photoTileImages.Count == 0
+                || !string.Equals(_photoCacheSourceKey, sourceKey, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            try
+            {
+                string folder = TileFolderPath;
+                foreach (string uri in _photoTileImages)
+                {
+                    string name = Path.GetFileName(uri);
+                    if (string.IsNullOrEmpty(name) || !File.Exists(Path.Combine(folder, name)))
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static List<MediaItem> TakeTilePhotos(IEnumerable<MediaItem> photos)
+        {
+            return photos?
+                .Where(p => p != null && p.Kind == MediaKind.Photo && p.File != null)
+                .Take(12).ToList() ?? new List<MediaItem>();
+        }
+
+        private static string BuildSourceKey(IEnumerable<MediaItem> photos)
+        {
+            return string.Join("|", photos.Select(p => p.Path ?? string.Empty));
+        }
+
+        /// <summary>调用方必须已持有 PhotoCacheLock。单张失败时跳过，避免一张坏图导致整组磁贴失败。</summary>
+        private static async Task<List<string>> DecodeThumbnailsAsync(
+            List<MediaItem> list, string sourceKey, Action<string> onFirstImage = null)
+        {
+            var images = new List<string>();
+            for (int i = 0; i < list.Count; i++)
+            {
+                try
+                {
+                    string uri = await SaveThumbnailAsync(list[i], "slide" + i + ".png");
+                    images.Add(uri);
+                    if (images.Count == 1 && onFirstImage != null)
+                    {
+                        try { onFirstImage(uri); }
+                        catch { }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Helpers.DebugLog.WriteAlways("TILE",
+                        "thumbnail skipped (" + list[i].Title + "): " + ex.Message);
+                }
+            }
+            if (images.Count == 0)
+            {
+                throw new InvalidOperationException("no tile thumbnails generated");
+            }
+            SavePhotoCache(images, sourceKey);
+            return images;
+        }
+
+        /// <summary>后台/低速设备上首张缩略图就绪后立即先推一张静态图片，后续再替换为完整 Photos 模板。</summary>
+        private static void PushSinglePhotoPreview(string image)
+        {
+            try
+            {
+                var updater = TileUpdateManager.CreateTileUpdaterForApplication();
+                updater.EnableNotificationQueue(false);
+                var notification = CreateNotification(BuildSingleImageXml(image));
+                notification.ExpirationTime = DateTimeOffset.Now.AddDays(7);
+                updater.Update(notification);
+                Helpers.DebugLog.WriteAlways("TILE", "photo tile preview pushed");
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLog.WriteAlways("TILE", "photo tile preview failed: " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// 预先解码并保存图片磁贴缩略图。
+        /// 供「播放优先」模式在播放期间预热；应用进入后台时可立即推送，无需在挂起期限内赶工。
+        /// pushPreview=true 时首张图就绪即推送静态预览，用于后台/挂起路径避免等待整组解码。
+        /// </summary>
+        public static async Task<bool> PreparePhotoTileCacheAsync(
+            IEnumerable<MediaItem> photos, bool pushPreview = false)
+        {
+            var list = TakeTilePhotos(photos);
+            if (list.Count == 0) return false;
+            string sourceKey = BuildSourceKey(list);
+
+            await PhotoCacheLock.WaitAsync();
+            try
+            {
+                if (CacheMatchesSource(sourceKey))
+                {
+                    Helpers.DebugLog.WriteAlways("TILE", "photo tile cache up to date");
+                    return true;
+                }
+                int generation = _generation;
+                Action<string> onFirst = pushPreview
+                    ? new Action<string>(first =>
+                    {
+                        if (generation == _generation) PushSinglePhotoPreview(first);
+                    })
+                    : null;
+                var images = await DecodeThumbnailsAsync(list, sourceKey, onFirst);
+                Helpers.DebugLog.WriteAlways("TILE", "photo tile cache prepared, images=" + images.Count);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLog.WriteAlways("TILE", "photo tile cache prepare failed: " + ex.Message);
+                return false;
+            }
+            finally
+            {
+                PhotoCacheLock.Release();
+            }
+        }
 
         /// <summary>用上次已生成的图片重新推送磁贴，避免重复解码原图。</summary>
         public static void ApplyCachedPhotoTile()
         {
+            EnsurePhotoCacheLoaded();
             if (_photoTileImages.Count == 0) return;
             try
             {
-                int generation = NextGeneration();
+                // 自定义间隔模式下只显示单张静态图片；优先保留当前轮播画面，避免回到第一张。
+                string primary = _photoTileImages[0];
+                if (RotationInterval > 0 && _rotationImages.Count > 0)
+                {
+                    int count = _rotationImages.Count;
+                    int current = ((_rotationIndex - 1) % count + count) % count;
+                    primary = _rotationImages[current];
+                }
+                var images = new List<string>(_photoTileImages);
+                StopTimedRotation();
+                _currentTileTitle = null;
+                _currentTileArtist = null;
+                _currentTilePlaying = null;
+                NextGeneration();
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication();
                 updater.EnableNotificationQueue(false);
-                var notification = CreateNotification(BuildPhotosXml(_photoTileImages));
+                string xml = RotationInterval > 0 ? BuildSingleImageXml(primary) : BuildPhotosXml(images);
+                var notification = CreateNotification(xml);
                 notification.ExpirationTime = DateTimeOffset.Now.AddDays(7);
                 updater.Update(notification);
-                Helpers.DebugLog.WriteAlways("TILE", "cached photo tile applied");
+                Helpers.DebugLog.WriteAlways("TILE", "cached photo tile applied, images=" + images.Count);
             }
             catch (Exception ex)
             {
                 Helpers.DebugLog.WriteAlways("TILE", "cached photo tile failed: " + ex.Message);
             }
         }
-        private static DispatcherTimer _rotationTimer;
-        private static List<string> _rotationImages = new List<string>();
-        private static int _rotationIndex;
 
         /// <summary>0 = 使用系统 Photos 模板（应用关闭后仍轮播，间隔由系统决定）；>0 = 应用内定时推送的间隔秒数。</summary>
         public static int RotationInterval
@@ -154,14 +381,20 @@ namespace HyperMedia_Lite.Services
             }
         }
 
-        /// <summary>只更新播放/暂停状态，复用已保存的封面。</summary>
+        /// <summary>
+        /// 只更新播放/暂停状态，复用已保存的封面；状态未变化时不重复推送，减少移动端无效通知。
+        /// 注意：播放进度事件也会触发 StateChanged，若不按状态去重，磁贴会在播放阶段不停重播更新动画。
+        /// </summary>
         public static void UpdatePlayStatus(bool isPlaying)
         {
             if (_currentTileTitle == null) return;
+            if (_currentTilePlaying == isPlaying) return;
             try
             {
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication();
                 updater.Update(CreateNotification(BuildXml(CurrentImage, isPlaying, true)));
+                _currentTilePlaying = isPlaying;
+                Helpers.DebugLog.WriteAlways("TILE", "play status tile updated: " + (isPlaying ? "playing" : "paused"));
             }
             catch (Exception ex)
             {
@@ -169,26 +402,51 @@ namespace HyperMedia_Lite.Services
             }
         }
 
+        /// <summary>按设置推送图片磁贴：系统默认间隔用 Photos 模板，自定义间隔用应用内定时轮换。</summary>
+        public static Task ApplyPhotoTileAsync(IEnumerable<MediaItem> photos, bool useCacheIfReady = false)
+        {
+            return RotationInterval > 0
+                ? StartTimedRotationAsync(photos, useCacheIfReady)
+                : StartPhotoSlideshowAsync(photos, useCacheIfReady);
+        }
+
         /// <summary>
         /// 图片磁贴：用专门的 Photos 模板（hint-presentation="photos"），
         /// 由 Windows 原生缩放 + 淡入淡出循环播放，最多 12 张，所有尺寸都支持。
         /// </summary>
-        public static async Task StartPhotoSlideshowAsync(IEnumerable<MediaItem> photos)
+        public static async Task StartPhotoSlideshowAsync(IEnumerable<MediaItem> photos, bool useCacheIfReady = false)
         {
-            var list = photos?.Where(p => p != null && p.Kind == MediaKind.Photo && p.File != null)
-                .Take(12).ToList();
-            if (list == null || list.Count == 0) return;
+            var list = TakeTilePhotos(photos);
+            if (list.Count == 0) return;
+            string sourceKey = BuildSourceKey(list);
 
             try
             {
+                int generation = NextGeneration();
+                StopTimedRotation();
                 _currentTileTitle = null;
                 _currentTileArtist = null;
-                int generation = NextGeneration();
+                _currentTilePlaying = null;
 
-                var images = new List<string>();
-                for (int i = 0; i < list.Count; i++)
+                List<string> images;
+                await PhotoCacheLock.WaitAsync();
+                try
                 {
-                    images.Add(await SaveThumbnailAsync(list[i], "slide" + i + ".png"));
+                    if (useCacheIfReady && CacheMatchesSource(sourceKey))
+                    {
+                        images = new List<string>(_photoTileImages);
+                    }
+                    else
+                    {
+                        images = await DecodeThumbnailsAsync(list, sourceKey, first =>
+                        {
+                            if (generation == _generation) PushSinglePhotoPreview(first);
+                        });
+                    }
+                }
+                finally
+                {
+                    PhotoCacheLock.Release();
                 }
 
                 if (generation != _generation) return;
@@ -209,41 +467,54 @@ namespace HyperMedia_Lite.Services
             }
         }
 
-        /// <summary>按自定义间隔在应用内定时轮换图片（关闭应用后停止）。</summary>
-        public static async Task StartTimedRotationAsync(IEnumerable<MediaItem> photos)
+        /// <summary>按自定义间隔在应用内定时轮换图片（应用挂起/退出后停止）。</summary>
+        public static async Task StartTimedRotationAsync(IEnumerable<MediaItem> photos, bool useCacheIfReady = false)
         {
-            var list = photos?.Where(p => p != null && p.Kind == MediaKind.Photo && p.File != null)
-                .Take(12).ToList();
-            if (list == null || list.Count == 0) return;
+            var list = TakeTilePhotos(photos);
+            if (list.Count == 0) return;
+            string sourceKey = BuildSourceKey(list);
 
             try
             {
+                int generation = NextGeneration();
                 StopTimedRotation();
                 _currentTileTitle = null;
                 _currentTileArtist = null;
+                _currentTilePlaying = null;
 
-                _photoTileImages = new List<string>();
-                _rotationImages = new List<string>();
-                for (int i = 0; i < list.Count; i++)
+                List<string> images;
+                await PhotoCacheLock.WaitAsync();
+                try
                 {
-                    string path = await SaveThumbnailAsync(list[i], "slide" + i + ".png");
-                    _photoTileImages.Add(path);
-                    _rotationImages.Add(path);
+                    if (useCacheIfReady && CacheMatchesSource(sourceKey))
+                    {
+                        images = new List<string>(_photoTileImages);
+                    }
+                    else
+                    {
+                        images = await DecodeThumbnailsAsync(list, sourceKey, first =>
+                        {
+                            if (generation == _generation) PushSinglePhotoPreview(first);
+                        });
+                    }
                 }
+                finally
+                {
+                    PhotoCacheLock.Release();
+                }
+
+                if (generation != _generation) return;
+
+                _rotationImages = new List<string>(images);
                 _rotationIndex = 0;
                 PushCurrentRotationImage();
 
                 int seconds = RotationInterval;
                 if (seconds <= 0) seconds = 10;
+                StartRotationTimer(seconds);
 
-                _rotationTimer = new DispatcherTimer
-                {
-                    Interval = TimeSpan.FromSeconds(seconds)
-                };
-                _rotationTimer.Tick += (s, e) => PushCurrentRotationImage();
-                _rotationTimer.Start();
-
-                Helpers.DebugLog.WriteAlways("TILE", "timed rotation started, interval=" + seconds + "s");
+                Helpers.DebugLog.WriteAlways("TILE",
+                    "timed rotation started, interval=" + seconds + "s, images=" + images.Count);
             }
             catch (Exception ex)
             {
@@ -251,13 +522,62 @@ namespace HyperMedia_Lite.Services
             }
         }
 
+        /// <summary>使用已持久化的图片缓存恢复应用内定时轮换（重启/回到前台时复用，不重新解码）。</summary>
+        public static async Task<bool> ResumeTimedRotationFromCacheAsync()
+        {
+            await PhotoCacheLock.WaitAsync();
+            try
+            {
+                EnsurePhotoCacheLoaded();
+                if (_photoTileImages.Count == 0) return false;
+
+                NextGeneration();
+                StopTimedRotation();
+                _currentTileTitle = null;
+                _currentTileArtist = null;
+                _currentTilePlaying = null;
+                _rotationImages = new List<string>(_photoTileImages);
+                _rotationIndex = 0;
+                PushCurrentRotationImage();
+
+                int seconds = RotationInterval;
+                if (seconds <= 0) seconds = 10;
+                StartRotationTimer(seconds);
+
+                Helpers.DebugLog.WriteAlways("TILE",
+                    "timed rotation resumed from cache, interval=" + seconds + "s, images=" + _rotationImages.Count);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLog.WriteAlways("TILE", "timed rotation resume failed: " + ex.Message);
+                return false;
+            }
+            finally
+            {
+                PhotoCacheLock.Release();
+            }
+        }
+
+        private static void StartRotationTimer(int seconds)
+        {
+            _rotationTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromSeconds(seconds)
+            };
+            _rotationTimer.Tick += (s, e) => PushCurrentRotationImage();
+            _rotationTimer.Start();
+        }
+
         public static void StopTimedRotation()
         {
-            if (_rotationTimer == null) return;
-            _rotationTimer.Stop();
-            _rotationTimer = null;
+            if (_rotationTimer != null)
+            {
+                _rotationTimer.Stop();
+                _rotationTimer = null;
+                Helpers.DebugLog.WriteAlways("TILE", "timed rotation stopped");
+            }
             _rotationImages.Clear();
-            Helpers.DebugLog.WriteAlways("TILE", "timed rotation stopped");
         }
 
         private static void PushCurrentRotationImage()
@@ -283,6 +603,12 @@ namespace HyperMedia_Lite.Services
         {
             try
             {
+                // 测试磁贴应保持在屏幕上，先停掉轮换并作废在途推送，避免下一拍/迟到的推送覆盖它。
+                StopTimedRotation();
+                NextGeneration();
+                _currentTileTitle = null;
+                _currentTileArtist = null;
+                _currentTilePlaying = null;
                 string image = "ms-appx:///Assets/LargeTile.scale-100.png";
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication();
                 updater.EnableNotificationQueue(false);
@@ -302,8 +628,10 @@ namespace HyperMedia_Lite.Services
             try
             {
                 StopTimedRotation();
+                NextGeneration();
                 _currentTileTitle = null;
                 _currentTileArtist = null;
+                _currentTilePlaying = null;
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication();
                 updater.EnableNotificationQueue(false);
                 updater.Clear();
@@ -384,11 +712,18 @@ namespace HyperMedia_Lite.Services
                 : item.Kind == MediaKind.Video ? ThumbnailMode.VideosView : ThumbnailMode.PicturesView;
 
             using (var thumbnail = await item.File.GetThumbnailAsync(mode, 400, ThumbnailOptions.ResizeThumbnail))
-            using (var input = thumbnail.AsStreamForRead())
-            using (var output = await file.OpenStreamForWriteAsync())
             {
-                await input.CopyToAsync(output);
-                Helpers.DebugLog.WriteAlways("TILE", "thumbnail " + name + " size=" + output.Position);
+                if (thumbnail == null)
+                {
+                    throw new InvalidOperationException("thumbnail unavailable");
+                }
+                using (var input = thumbnail.AsStreamForRead())
+                using (var output = await file.OpenStreamForWriteAsync())
+                {
+                    output.SetLength(0);
+                    await input.CopyToAsync(output);
+                    Helpers.DebugLog.WriteAlways("TILE", "thumbnail " + name + " size=" + output.Position);
+                }
             }
             return "ms-appdata:///local/" + TileImageFolder + "/" + name;
         }
