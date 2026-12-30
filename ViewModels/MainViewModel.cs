@@ -20,7 +20,17 @@ namespace HyperMedia_Lite.ViewModels
         Title,
         DateCreated,
         Duration,
-        Album
+        Album,
+        FavoriteDate
+    }
+
+    /// <summary>“最近添加”页面的媒体类型筛选。</summary>
+    public enum RecentMediaFilter
+    {
+        All,
+        Music,
+        Video,
+        Photos
     }
 
     /// <summary>歌曲列表里的专辑分组（标题 + 该专辑曲目）。</summary>
@@ -38,11 +48,14 @@ namespace HyperMedia_Lite.ViewModels
     public sealed class MainViewModel : BindableBase
     {
         private const string FavoritesKey = "FavoritePaths";
+        private const string FavoriteTimesKey = "FavoriteAddedTimes";
 
         private readonly LibraryService _library = new LibraryService();
         private readonly PlaylistService _playlists = new PlaylistService();
         private readonly PlaybackService _playback = PlaybackService.Current;
         private readonly HashSet<string> _favorites = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, DateTimeOffset> _favoriteAdded =
+            new Dictionary<string, DateTimeOffset>(StringComparer.OrdinalIgnoreCase);
         private const string SubtitleOffsetKey = "SubtitleOffsetMs";
         private const string AutoStatsKey = "AutoPlayStatsEnabled";
 
@@ -63,6 +76,15 @@ namespace HyperMedia_Lite.ViewModels
 
         private NavTarget _currentNav = NavTarget.Home;
         private SortMode _sortMode = SortMode.Title;
+        // 当前视图可用的排序方式与下拉框显示的选项文本（随导航切换实时更新）。
+        private IReadOnlyList<SortMode> _availableSortModes = new[]
+        {
+            SortMode.Title, SortMode.DateCreated, SortMode.Duration, SortMode.Album
+        };
+        private IReadOnlyList<string> _sortOptions = new[] { "标题", "最近添加", "时长", "专辑" };
+        private bool _updatingSortOptions;
+        private RecentMediaFilter _recentFilter = RecentMediaFilter.All;
+        private string _recentAutoFilterNote = string.Empty;
         private int _selectedTab = 2; // 默认「专辑」，与参考图一致
         private string _searchText = string.Empty;
         private string _artistFilter = string.Empty;
@@ -88,6 +110,7 @@ namespace HyperMedia_Lite.ViewModels
         public ObservableCollection<MediaItem> HomeFavorites { get; } = new ObservableCollection<MediaItem>();
         public ObservableCollection<MediaItem> HomeNew { get; } = new ObservableCollection<MediaItem>();
         public bool IsHomeVisible => _currentNav == NavTarget.Home;
+        public bool IsRecentVisible => _currentNav == NavTarget.Recent;
         public bool IsToolbarVisible => _currentNav != NavTarget.Home && _currentNav != NavTarget.Stats;
         public bool HasHomeRecent => HomeRecent.Count > 0;
         public bool HasHomeTop => HomeTop.Count > 0;
@@ -188,7 +211,32 @@ namespace HyperMedia_Lite.ViewModels
         public string PlaylistSelectionSummary => $"已选 {SelectedPlaylists.Count} 个播放列表";
         public ObservableCollection<AlbumCard> Albums { get; } = new ObservableCollection<AlbumCard>();
         public ObservableCollection<ArtistCard> Artists { get; } = new ObservableCollection<ArtistCard>();
-        public IReadOnlyList<string> SortOptions { get; } = new[] { "标题", "最近添加", "时长", "专辑" };
+        public IReadOnlyList<string> SortOptions
+        {
+            get => _sortOptions;
+            private set => SetProperty(ref _sortOptions, value);
+        }
+
+        /// <summary>当前视图是否提供「按时长排序」（图片、播放列表等无时长的视图不提供）。</summary>
+        public bool CanSortByDuration => IndexOfSortMode(SortMode.Duration) >= 0;
+
+        /// <summary>当前视图是否提供「按专辑排序」（纯音乐视图，或“最近添加”的「全部」「音乐」筛选）。</summary>
+        public bool CanSortByAlbum => IndexOfSortMode(SortMode.Album) >= 0;
+
+        /// <summary>当前视图是否提供「按最近添加到收藏排序」（收藏视图）。</summary>
+        public bool CanSortByFavoriteDate => IndexOfSortMode(SortMode.FavoriteDate) >= 0;
+
+        /// <summary>“最近添加 / 最近添加到库”的排序名称：收藏视图区分库时间与收藏时间。</summary>
+        public string DateSortLabel => _currentNav == NavTarget.Favorites ? "最近添加到库" : "最近添加";
+
+        public bool IsRecentFilterAll => _recentFilter == RecentMediaFilter.All;
+        public bool IsRecentFilterMusic => _recentFilter == RecentMediaFilter.Music;
+        public bool IsRecentFilterVideo => _recentFilter == RecentMediaFilter.Video;
+        public bool IsRecentFilterPhotos => _recentFilter == RecentMediaFilter.Photos;
+
+        /// <summary>“最近添加”在「全部」下按时长 / 专辑排序时自动过滤的说明文字，为空表示无需注明。</summary>
+        public string RecentAutoFilterNote => _recentAutoFilterNote;
+        public bool HasRecentAutoFilterNote => !string.IsNullOrEmpty(_recentAutoFilterNote);
 
         public RelayCommand AddFilesCommand { get; }
         public RelayCommand AddFolderCommand { get; }
@@ -532,11 +580,41 @@ namespace HyperMedia_Lite.ViewModels
                     _favorites.Add(path);
                 }
             }
+
+            // 收藏时间与收藏路径分开保存；兼容旧版本（只有路径，没有时间戳）。
+            if (ApplicationData.Current.LocalSettings.Values.TryGetValue(FavoriteTimesKey, out object timesRaw)
+                && timesRaw is string savedTimes)
+            {
+                foreach (string line in savedTimes.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                {
+                    int split = line.LastIndexOf('\t');
+                    if (split <= 0)
+                    {
+                        continue;
+                    }
+                    string path = line.Substring(0, split);
+                    if (_favorites.Contains(path)
+                        && long.TryParse(line.Substring(split + 1), out long utcTicks))
+                    {
+                        _favoriteAdded[path] = new DateTimeOffset(utcTicks, TimeSpan.Zero);
+                    }
+                }
+            }
         }
 
         private void SaveFavorites()
         {
             ApplicationData.Current.LocalSettings.Values[FavoritesKey] = string.Join("\n", _favorites);
+        }
+
+        private void SaveFavoriteTimes()
+        {
+            var lines = new List<string>(_favoriteAdded.Count);
+            foreach (var entry in _favoriteAdded)
+            {
+                lines.Add(entry.Key + "\t" + entry.Value.ToUniversalTime().Ticks);
+            }
+            ApplicationData.Current.LocalSettings.Values[FavoriteTimesKey] = string.Join("\n", lines);
         }
 
         public async Task RefreshAsync()
@@ -670,6 +748,20 @@ namespace HyperMedia_Lite.ViewModels
             IsPlaylistMultiSelect = false;
 
             _currentNav = target;
+            if (target == NavTarget.Recent)
+            {
+                // “最近添加”默认按添加时间倒序，避免沿用其他视图的排序。
+                _sortMode = SortMode.DateCreated;
+            }
+            else if (target == NavTarget.Favorites)
+            {
+                // 收藏默认按加入收藏的时间倒序；也可切换为按最近添加到库排序。
+                _sortMode = SortMode.FavoriteDate;
+            }
+            // 排序选项随视图变化：仅音乐视图有「专辑」，图片 / 播放列表没有「时长」；
+            // 若当前排序在新视图不可用，回退到「标题」并同步下拉框与溢出菜单。
+            UpdateSortOptionsForNav();
+            UpdateRecentAutoFilterNote();
             foreach (var item in NavItems)
             {
                 item.IsSelected = item.Target == target;
@@ -688,6 +780,7 @@ namespace HyperMedia_Lite.ViewModels
             OnPropertyChanged(nameof(IsGenericVisible));
             OnPropertyChanged(nameof(IsStatsVisible));
             OnPropertyChanged(nameof(IsHomeVisible));
+            OnPropertyChanged(nameof(IsRecentVisible));
             OnPropertyChanged(nameof(IsToolbarVisible));
             OnPropertyChanged(nameof(IsPlaylistsVisible));
             OnPropertyChanged(nameof(StatsText));
@@ -697,6 +790,24 @@ namespace HyperMedia_Lite.ViewModels
         public void SetTab(int index)
         {
             SelectedTab = index;
+        }
+
+        /// <summary>切换“最近添加”的媒体类型筛选（全部 / 音乐 / 视频 / 图片）。</summary>
+        public void SetRecentFilter(RecentMediaFilter filter)
+        {
+            if (_recentFilter == filter)
+            {
+                return;
+            }
+            _recentFilter = filter;
+            OnPropertyChanged(nameof(IsRecentFilterAll));
+            OnPropertyChanged(nameof(IsRecentFilterMusic));
+            OnPropertyChanged(nameof(IsRecentFilterVideo));
+            OnPropertyChanged(nameof(IsRecentFilterPhotos));
+            // 筛选决定了可用排序（例如图片没有时长 / 专辑），先校正排序再重建列表与说明。
+            UpdateSortOptionsForNav();
+            UpdateRecentAutoFilterNote();
+            ApplyViews();
         }
 
         public async Task OpenItemAsync(MediaItem item, bool fromRecent = false)
@@ -771,12 +882,15 @@ namespace HyperMedia_Lite.ViewModels
             if (item.IsFavorite)
             {
                 _favorites.Add(item.Path);
+                _favoriteAdded[item.Path] = DateTimeOffset.Now;
             }
             else
             {
                 _favorites.Remove(item.Path);
+                _favoriteAdded.Remove(item.Path);
             }
             SaveFavorites();
+            SaveFavoriteTimes();
             UpdateNavCounts();
             ApplyViews();
         }
@@ -807,7 +921,9 @@ namespace HyperMedia_Lite.ViewModels
             if (item.IsFavorite)
             {
                 _favorites.Remove(item.Path);
+                _favoriteAdded.Remove(item.Path);
                 SaveFavorites();
+                SaveFavoriteTimes();
             }
             UpdateNavCounts();
             ApplyViews();
@@ -1281,14 +1397,44 @@ namespace HyperMedia_Lite.ViewModels
                 source = source.Where(i => Matches(i, q));
             }
 
-            source = _currentNav == NavTarget.Recent
-                ? source.OrderByDescending(i => i.File == null ? DateTimeOffset.MinValue : i.File.DateCreated)
-                : SortItems(source);
+            if (_currentNav == NavTarget.Recent)
+            {
+                source = ApplyRecentFilter(source);
+            }
+
+            source = SortItems(source);
 
             CurrentItems.Clear();
             foreach (var item in source)
             {
                 CurrentItems.Add(item);
+            }
+        }
+
+        /// <summary>
+        /// 应用“最近添加”的类型筛选。「全部」下还会按排序自动收窄：
+        /// 按时长排序隐藏无时长的图片；按专辑排序只保留音乐。对应说明文字由 UpdateRecentAutoFilterNote 生成。
+        /// </summary>
+        private IEnumerable<MediaItem> ApplyRecentFilter(IEnumerable<MediaItem> source)
+        {
+            switch (_recentFilter)
+            {
+                case RecentMediaFilter.Music:
+                    return source.Where(i => i.Kind == MediaKind.Audio);
+                case RecentMediaFilter.Video:
+                    return source.Where(i => i.Kind == MediaKind.Video);
+                case RecentMediaFilter.Photos:
+                    return source.Where(i => i.Kind == MediaKind.Photo);
+                default:
+                    if (_sortMode == SortMode.Duration)
+                    {
+                        return source.Where(i => i.Kind != MediaKind.Photo);
+                    }
+                    if (_sortMode == SortMode.Album)
+                    {
+                        return source.Where(i => i.Kind == MediaKind.Audio);
+                    }
+                    return source;
             }
         }
 
@@ -1307,9 +1453,31 @@ namespace HyperMedia_Lite.ViewModels
                             StringComparer.CurrentCultureIgnoreCase)
                         .ThenBy(i => i.Subtitle ?? string.Empty, StringComparer.CurrentCultureIgnoreCase)
                         .ThenBy(i => i.Title, StringComparer.CurrentCultureIgnoreCase);
+                case SortMode.FavoriteDate:
+                    return source
+                        .OrderByDescending(GetFavoriteAdded)
+                        .ThenBy(i => i.Title, StringComparer.CurrentCultureIgnoreCase);
                 default:
                     return source.OrderBy(i => i.Title, StringComparer.CurrentCultureIgnoreCase);
             }
+        }
+
+        /// <summary>
+        /// 条目加入收藏的时间；旧版本只保存了收藏路径、没有时间戳时，
+        /// 回退到文件加入库的时间，避免全部挤在同一时间。
+        /// </summary>
+        private DateTimeOffset GetFavoriteAdded(MediaItem item)
+        {
+            if (item == null)
+            {
+                return DateTimeOffset.MinValue;
+            }
+            if (!string.IsNullOrEmpty(item.Path)
+                && _favoriteAdded.TryGetValue(item.Path, out DateTimeOffset when))
+            {
+                return when;
+            }
+            return item.File == null ? DateTimeOffset.MinValue : item.File.DateCreated;
         }
 
         private static string KeyForAlbum(MediaItem item)
@@ -1371,6 +1539,18 @@ namespace HyperMedia_Lite.ViewModels
                         return "没有找到图片。点击「添加媒体」选择本地图片。";
                     case NavTarget.Video:
                         return "没有找到视频。点击「添加媒体」选择本地视频，或确认已授予视频库访问权限。";
+                    case NavTarget.Recent:
+                        switch (_recentFilter)
+                        {
+                            case RecentMediaFilter.Music:
+                                return "没有找到音乐。点击「添加媒体」选择本地音频，或确认已授予音乐库访问权限。";
+                            case RecentMediaFilter.Video:
+                                return "没有找到视频。点击「添加媒体」选择本地视频，或确认已授予视频库访问权限。";
+                            case RecentMediaFilter.Photos:
+                                return "没有找到图片。点击「添加媒体」选择本地图片。";
+                            default:
+                                return "没有找到媒体。点击「添加媒体」选择本地音乐、视频或图片。";
+                        }
                     default:
                         return "没有找到音乐。点击「添加媒体」选择本地音频，或确认已授予音乐库访问权限。";
                 }
@@ -1925,9 +2105,20 @@ namespace HyperMedia_Lite.ViewModels
             ? $"无序播放所有 ({Playlists.Count})"
             : $"无序播放所有 ({VisiblePlayableItems().Count})";
 
-        public string SortDescription => _sortMode == SortMode.Title ? "标题"
-            : _sortMode == SortMode.DateCreated ? "添加时间"
-            : _sortMode == SortMode.Duration ? "时长" : "专辑";
+        public string SortDescription
+        {
+            get
+            {
+                switch (_sortMode)
+                {
+                    case SortMode.Title: return "标题";
+                    case SortMode.DateCreated: return DateSortLabel;
+                    case SortMode.FavoriteDate: return "最近添加到收藏";
+                    case SortMode.Duration: return "时长";
+                    default: return "专辑";
+                }
+            }
+        }
 
         public void SetStatus(string message) => StatusMessage = message;
 
@@ -1993,18 +2184,192 @@ namespace HyperMedia_Lite.ViewModels
             }
         }
 
+        /// <summary>当前排序方式在当前视图下拉框中的索引；不可用时回退显示第一项。</summary>
         public int SortIndex
         {
-            get => (int)_sortMode;
+            get
+            {
+                int index = IndexOfSortMode(_sortMode);
+                return index >= 0 ? index : 0;
+            }
             set
             {
-                if ((int)_sortMode != value)
+                // 切换视图替换 SortOptions 时，ComboBox 可能短暂回写 -1 或越界索引，忽略即可。
+                if (_updatingSortOptions || value < 0 || value >= _availableSortModes.Count)
                 {
-                    _sortMode = (SortMode)value;
+                    return;
+                }
+                SortMode mode = _availableSortModes[value];
+                if (_sortMode != mode)
+                {
+                    _sortMode = mode;
+                    UpdateRecentAutoFilterNote();
                     ApplyViews();
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(SortDescription));
                 }
+            }
+        }
+
+        private void UpdateRecentAutoFilterNote()
+        {
+            string note = string.Empty;
+            if (_currentNav == NavTarget.Recent && _recentFilter == RecentMediaFilter.All)
+            {
+                if (_sortMode == SortMode.Duration)
+                {
+                    note = "当前在「全部」下按时长排序，已自动过滤图片（仅显示音乐与视频）。";
+                }
+                else if (_sortMode == SortMode.Album)
+                {
+                    note = "当前在「全部」下按专辑排序，仅显示音乐。";
+                }
+            }
+            if (_recentAutoFilterNote != note)
+            {
+                _recentAutoFilterNote = note;
+                OnPropertyChanged(nameof(RecentAutoFilterNote));
+                OnPropertyChanged(nameof(HasRecentAutoFilterNote));
+            }
+        }
+
+        /// <summary>从溢出菜单等入口切换排序方式；当前视图不支持时忽略。</summary>
+        public void SetSortMode(SortMode mode)
+        {
+            int index = IndexOfSortMode(mode);
+            if (index >= 0)
+            {
+                SortIndex = index;
+            }
+        }
+
+        private int IndexOfSortMode(SortMode mode)
+        {
+            for (int i = 0; i < _availableSortModes.Count; i++)
+            {
+                if (_availableSortModes[i] == mode)
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        private IReadOnlyList<SortMode> GetSortModesForNav(NavTarget nav)
+        {
+            // 主页 / 统计不显示工具条，保留全部选项避免离开音乐页时丢失已选排序。
+            if (nav == NavTarget.Home || nav == NavTarget.Stats)
+            {
+                return new[] { SortMode.Title, SortMode.DateCreated, SortMode.Duration, SortMode.Album };
+            }
+
+            if (nav == NavTarget.Favorites)
+            {
+                // 收藏：区分「最近添加到收藏」与「最近添加到库」（文件入库时间）。
+                return new[]
+                {
+                    SortMode.Title, SortMode.FavoriteDate, SortMode.DateCreated, SortMode.Duration
+                };
+            }
+
+            var modes = new List<SortMode> { SortMode.Title, SortMode.DateCreated };
+            if (nav == NavTarget.Recent)
+            {
+                // 最近添加：视频 / 音乐有时长；图片没有时长；音乐与「全部」提供专辑排序
+                // （「全部」下按专辑排序会自动只显示音乐，并在头部注明）。
+                if (_recentFilter != RecentMediaFilter.Photos)
+                {
+                    modes.Add(SortMode.Duration);
+                }
+                if (_recentFilter == RecentMediaFilter.All || _recentFilter == RecentMediaFilter.Music)
+                {
+                    modes.Add(SortMode.Album);
+                }
+                return modes;
+            }
+            if (nav == NavTarget.Music)
+            {
+                // 纯音乐视图：标题 / 最近添加 / 时长 / 专辑。
+                modes.Add(SortMode.Duration);
+                modes.Add(SortMode.Album);
+            }
+            else if (nav != NavTarget.Photos && nav != NavTarget.Playlists)
+            {
+                // 视频、播放队列：可按时长，但没有专辑维度。
+                modes.Add(SortMode.Duration);
+            }
+            // 图片（无时长、无专辑）与播放列表（条目无时长、非纯音乐）只保留标题 / 最近添加。
+            return modes;
+        }
+
+        private string LabelForSortMode(SortMode mode)
+        {
+            switch (mode)
+            {
+                case SortMode.DateCreated: return DateSortLabel;
+                case SortMode.FavoriteDate: return "最近添加到收藏";
+                case SortMode.Duration: return "时长";
+                case SortMode.Album: return "专辑";
+                default: return "标题";
+            }
+        }
+
+        private void UpdateSortOptionsForNav()
+        {
+            IReadOnlyList<SortMode> modes = GetSortModesForNav(_currentNav);
+            // 注意：GetSortModesForNav 会按“最近添加”的当前筛选决定可用排序。
+            bool modeAvailable = false;
+            foreach (var mode in modes)
+            {
+                if (mode == _sortMode)
+                {
+                    modeAvailable = true;
+                    break;
+                }
+            }
+            if (!modeAvailable)
+            {
+                _sortMode = SortMode.Title;
+            }
+
+            var labels = new List<string>(modes.Count);
+            foreach (var mode in modes)
+            {
+                labels.Add(LabelForSortMode(mode));
+            }
+
+            _updatingSortOptions = true;
+            try
+            {
+                bool modesChanged = _availableSortModes.Count != modes.Count;
+                if (!modesChanged)
+                {
+                    for (int i = 0; i < modes.Count; i++)
+                    {
+                        if (_availableSortModes[i] != modes[i])
+                        {
+                            modesChanged = true;
+                            break;
+                        }
+                    }
+                }
+
+                _availableSortModes = modes;
+                if (modesChanged)
+                {
+                    _sortOptions = labels;
+                    OnPropertyChanged(nameof(SortOptions));
+                }
+                OnPropertyChanged(nameof(SortIndex));
+                OnPropertyChanged(nameof(SortDescription));
+                OnPropertyChanged(nameof(DateSortLabel));
+                OnPropertyChanged(nameof(CanSortByDuration));
+                OnPropertyChanged(nameof(CanSortByAlbum));
+                OnPropertyChanged(nameof(CanSortByFavoriteDate));
+            }
+            finally
+            {
+                _updatingSortOptions = false;
             }
         }
 

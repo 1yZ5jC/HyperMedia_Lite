@@ -9,7 +9,7 @@ namespace HyperMedia_Lite.Services
         private const string SlideSecondsKey = "SlideShowSeconds";
         private const string MouseWheelModeKey = "ImageMouseWheelMode";
 
-        /// <summary>换图过渡：Fade / Zoom / Pan / Flicker。</summary>
+        /// <summary>换图过渡：Fade / Zoom / Pan / Flicker / None。</summary>
         public static string Transition
         {
             get => ApplicationData.Current.LocalSettings.Values.TryGetValue(TransitionKey, out object value)

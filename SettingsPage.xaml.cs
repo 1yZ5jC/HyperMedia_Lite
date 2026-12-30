@@ -9,6 +9,7 @@ using Windows.UI;
 using Windows.UI.Core;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
+using Windows.UI.Xaml.Controls.Primitives;
 using Windows.UI.Xaml.Media;
 using Windows.UI.ViewManagement;
 using Windows.UI.Xaml.Navigation;
@@ -22,6 +23,7 @@ namespace HyperMedia_Lite
     {
         private readonly MainViewModel _viewModel = App.MainViewModel;
         private bool _isWindowActive = true;
+        private bool _accentPickerSyncing;
 
         public SettingsPage()
         {
@@ -83,6 +85,16 @@ namespace HyperMedia_Lite
                 }
             }
 
+            string transition = PhotoViewerSettings.Transition;
+            foreach (var item in TransitionCombo.Items)
+            {
+                if (item is ComboBoxItem comboItem && comboItem.Tag is string tag && tag == transition)
+                {
+                    TransitionCombo.SelectedItem = comboItem;
+                    break;
+                }
+            }
+
             string wheelMode = PhotoViewerSettings.MouseWheelMode;
 
             foreach (var item in WheelModeCombo.Items)
@@ -122,6 +134,46 @@ namespace HyperMedia_Lite
                     MiniPlayerCombo.SelectedItem = comboItem;
                     break;
                 }
+            }
+
+            string homeThumb = HomeThumbnailSettings.Shape.ToString();
+            foreach (var item in HomeThumbnailCombo.Items)
+            {
+                if (item is ComboBoxItem comboItem && comboItem.Tag is string tag && tag == homeThumb)
+                {
+                    HomeThumbnailCombo.SelectedItem = comboItem;
+                    break;
+                }
+            }
+
+            string homeThumbFit = HomeThumbnailSettings.Fit.ToString();
+            foreach (var item in HomeThumbnailFitCombo.Items)
+            {
+                if (item is ComboBoxItem comboItem && comboItem.Tag is string tag && tag == homeThumbFit)
+                {
+                    HomeThumbnailFitCombo.SelectedItem = comboItem;
+                    break;
+                }
+            }
+        }
+
+        private void HomeThumbnailCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (HomeThumbnailCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag
+                && Enum.TryParse(tag, out HomeThumbnailShape shape))
+            {
+                HomeThumbnailSettings.Shape = shape;
+                DebugLog.Write("UI", $"home thumbnail shape -> {shape}");
+            }
+        }
+
+        private void HomeThumbnailFitCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (HomeThumbnailFitCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag
+                && Enum.TryParse(tag, out HomeThumbnailFit fit))
+            {
+                HomeThumbnailSettings.Fit = fit;
+                DebugLog.Write("UI", $"home thumbnail fit -> {fit}");
             }
         }
 
@@ -164,6 +216,15 @@ namespace HyperMedia_Lite
         {
             PlaybackSettings.ExpandLibrary = ExpandLibrarySwitch.IsOn;
             DebugLog.Write("UI", $"queue expand (library) -> {ExpandLibrarySwitch.IsOn}");
+        }
+
+        private void TransitionCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (TransitionCombo.SelectedItem is ComboBoxItem item && item.Tag is string tag)
+            {
+                PhotoViewerSettings.Transition = tag;
+                DebugLog.Write("PHOTO", $"switch transition changed to {tag}");
+            }
         }
 
         private void WheelModeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -243,6 +304,72 @@ namespace HyperMedia_Lite
                 ThemeService.SetAccent(color);
                 SyncAccentSourceCombo();
             }
+        }
+
+        private void AccentPickerFlyout_Opening(object sender, object e)
+        {
+            // 以当前实际生效的强调色作为初始值（手动 / 封面 / 系统均可继续微调）。
+            Color start = ThemeService.CurrentAccentColor;
+            _accentPickerSyncing = true;
+            try
+            {
+                AccentRSlider.Value = start.R;
+                AccentGSlider.Value = start.G;
+                AccentBSlider.Value = start.B;
+            }
+            finally
+            {
+                _accentPickerSyncing = false;
+            }
+            UpdateAccentPickerPreview();
+        }
+
+        private void AccentChannelSlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
+        {
+            if (_accentPickerSyncing)
+            {
+                return;
+            }
+            UpdateAccentPickerPreview();
+        }
+
+        private Color GetAccentPickerColor()
+        {
+            return Color.FromArgb(255,
+                (byte)Math.Round(AccentRSlider.Value),
+                (byte)Math.Round(AccentGSlider.Value),
+                (byte)Math.Round(AccentBSlider.Value));
+        }
+
+        private void UpdateAccentPickerPreview()
+        {
+            if (AccentPreviewSwatch == null || AccentPreviewHex == null
+                || AccentPreviewRgb == null || AccentRValue == null
+                || AccentGValue == null || AccentBValue == null)
+            {
+                return;
+            }
+
+            Color color = GetAccentPickerColor();
+            AccentPreviewSwatch.Background = new SolidColorBrush(color);
+            AccentPreviewHex.Text = "#" + color.R.ToString("X2") + color.G.ToString("X2") + color.B.ToString("X2");
+            AccentPreviewRgb.Text = "RGB " + color.R + ", " + color.G + ", " + color.B;
+            AccentRValue.Text = color.R.ToString();
+            AccentGValue.Text = color.G.ToString();
+            AccentBValue.Text = color.B.ToString();
+        }
+
+        private void AccentPickerApply_Click(object sender, RoutedEventArgs e)
+        {
+            Color color = GetAccentPickerColor();
+            ThemeService.SetAccent(color);
+            SyncAccentSourceCombo();
+            AccentPickerFlyout.Hide();
+        }
+
+        private void AccentPickerCancel_Click(object sender, RoutedEventArgs e)
+        {
+            AccentPickerFlyout.Hide();
         }
 
         private async void SystemMediaControlsSwitch_Toggled(object sender, RoutedEventArgs e)

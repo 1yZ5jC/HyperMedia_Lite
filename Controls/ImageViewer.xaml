@@ -36,15 +36,30 @@
                    RenderTransformOrigin="0.5,0.5"/>
         </ScrollViewer>
 
-        <!-- 适应窗口时的透明触摸板：在 ScrollViewer 之前拦截触摸，避免手势被系统吞掉。
-             放大后自动隐藏，捏合/平移仍交给 ScrollViewer。 -->
-        <Grid x:Name="TouchOverlay" Background="Transparent" Visibility="Collapsed"
-              ManipulationMode="TranslateX,Scale"
+        <!-- 换图时定格的上一张画面：覆盖在 Scroller 之上，只参与过渡动画，不接收输入。 -->
+        <Image x:Name="PreviousImage"
+               Stretch="Uniform"
+               HorizontalAlignment="Stretch"
+               VerticalAlignment="Stretch"
+               RenderTransformOrigin="0.5,0.5"
+               IsHitTestVisible="False"
+               Visibility="Collapsed"
+               Opacity="0"/>
+
+        <!-- 透明触摸板：统一处理触摸单指平移/边缘滑动切图、捏合缩放与双击。
+             始终位于最上层，避免放大后触摸被 ScrollViewer 吞掉后无法判定边缘越界；鼠标拖动与滚轮事件转发给 Scroller。 -->
+        <Grid x:Name="TouchOverlay" Background="Transparent"
+              ManipulationMode="TranslateX,TranslateY,Scale"
               ManipulationStarting="TouchOverlay_ManipulationStarting"
               ManipulationStarted="TouchOverlay_ManipulationStarted"
               ManipulationDelta="TouchOverlay_ManipulationDelta"
               ManipulationCompleted="TouchOverlay_ManipulationCompleted"
               DoubleTapped="TouchOverlay_DoubleTapped"
+              PointerPressed="TouchOverlay_PointerPressed"
+              PointerMoved="TouchOverlay_PointerMoved"
+              PointerReleased="TouchOverlay_PointerReleased"
+              PointerCanceled="TouchOverlay_PointerReleased"
+              PointerCaptureLost="TouchOverlay_PointerCaptureLost"
               PointerWheelChanged="TouchOverlay_PointerWheelChanged"/>
 
         <ProgressRing x:Name="LoadingRing"

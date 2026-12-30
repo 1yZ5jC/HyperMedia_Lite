@@ -103,11 +103,18 @@ namespace HyperMedia_Lite.Models
                 if (SetProperty(ref _thumbnail, value))
                 {
                     OnPropertyChanged(nameof(HasThumbnail));
+                    OnPropertyChanged(nameof(ThumbnailBackground));
                 }
             }
         }
 
         public bool HasThumbnail => Thumbnail != null;
+
+        /// <summary>
+        /// 缩略图容器底色：未加载出缩略图时使用占位色 + 首字母；
+        /// 有缩略图时透明，避免图片按原比例缩小后四周露出占位色条。
+        /// </summary>
+        public SolidColorBrush ThumbnailBackground => HasThumbnail ? null : FallbackBrush;
 
         public bool IsFavorite
         {
@@ -242,11 +249,10 @@ namespace HyperMedia_Lite.Models
                     return;
                 }
 
-                ThumbnailMode mode = Kind == MediaKind.Audio ? ThumbnailMode.MusicView
-                    : Kind == MediaKind.Video ? ThumbnailMode.VideosView
-                    : ThumbnailMode.PicturesView;
-
-                using (var stream = await File.GetThumbnailAsync(mode, 240, ThumbnailOptions.ResizeThumbnail))
+                // 统一使用 SingleItem：保留原图宽高比、不裁剪。
+                // PicturesView / VideosView 会被系统先裁成约 3:2，MusicView 会裁成正方形，
+                // 导致非该比例的图片无论界面怎么缩放都显示不完整。
+                using (var stream = await File.GetThumbnailAsync(ThumbnailMode.SingleItem, 240, ThumbnailOptions.ResizeThumbnail))
                 {
                     if (stream != null && stream.Size > 0)
                     {

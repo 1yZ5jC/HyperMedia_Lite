@@ -75,17 +75,25 @@
             <Border Padding="10"
                     Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource CardBorderBrush}" BorderThickness="1">
                 <Grid>
+                    <!-- 缩略图区域尺寸由「主页缩略图形状」设置驱动：长方形 64×48 / 正方形 48×48；
+                         未加载缩略图时的占位首字母位于同一容器内，会按当前形状居中 -->
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="52"/>
+                        <ColumnDefinition Width="{Binding Source={StaticResource HomeThumbSettings}, Path=ThumbColumnWidth, Mode=OneWay}"/>
                         <ColumnDefinition Width="*"/>
                     </Grid.ColumnDefinitions>
-                    <Border Width="48" Height="48" Background="{x:Bind FallbackBrush, Mode=OneWay}">
+                    <Border Width="{Binding Source={StaticResource HomeThumbSettings}, Path=ThumbWidth, Mode=OneWay}"
+                            Height="{Binding Source={StaticResource HomeThumbSettings}, Path=ThumbHeight, Mode=OneWay}"
+                            Background="{x:Bind ThumbnailBackground, Mode=OneWay}">
                         <Grid>
                             <TextBlock Text="{x:Bind Initial, Mode=OneWay}" FontSize="20"
                                        Foreground="#59FFFFFF" HorizontalAlignment="Center"
                                        VerticalAlignment="Center"
                                        Visibility="{x:Bind HasThumbnail, Mode=OneWay, ConverterParameter=Invert, Converter={StaticResource BoolToVisibility}}"/>
-                            <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill"
+                            <!-- 拉伸方式由「主页缩略图裁剪」设置驱动：
+                                 UniformToFill = 裁剪填满容器（默认）；Uniform = 保留原始比例完整显示。
+                                 有缩略图时容器底色透明，等比显示空出的边缘与卡片底色一致。 -->
+                            <Image Source="{x:Bind Thumbnail, Mode=OneWay}"
+                                   Stretch="{Binding Source={StaticResource HomeThumbSettings}, Path=ImageStretch, Mode=OneWay}"
                                    Visibility="{x:Bind HasThumbnail, Mode=OneWay, Converter={StaticResource BoolToVisibility}}"/>
                         </Grid>
                     </Border>
@@ -402,6 +410,9 @@
                         <Setter Target="NextButton.Margin" Value="2,0,0,0"/>
                         <Setter Target="NowPlayingRateButton.Visibility" Value="Collapsed"/>
                         <Setter Target="NowPlayingMoreButton.Visibility" Value="Visible"/>
+                        <Setter Target="VideoBottomBar.Padding" Value="12,10,12,10"/>
+                        <Setter Target="NowPlayingPlayButton.Margin" Value="10,0,0,0"/>
+                        <Setter Target="NowPlayingNextButton.Margin" Value="10,0,0,0"/>
                         <Setter Target="AlbumGrid.Padding" Value="4,6,4,12"/>
                         <Setter Target="SongList.Padding" Value="4,6,4,12"/>
                         <Setter Target="ArtistGrid.Padding" Value="4,6,4,12"/>
@@ -458,6 +469,9 @@
                         <Setter Target="NextButton.Margin" Value="6,0,0,0"/>
                         <Setter Target="NowPlayingRateButton.Visibility" Value="Collapsed"/>
                         <Setter Target="NowPlayingMoreButton.Visibility" Value="Visible"/>
+                        <Setter Target="VideoBottomBar.Padding" Value="12,10,12,10"/>
+                        <Setter Target="NowPlayingPlayButton.Margin" Value="10,0,0,0"/>
+                        <Setter Target="NowPlayingNextButton.Margin" Value="10,0,0,0"/>
                         <Setter Target="AlbumGrid.Padding" Value="8,8,8,16"/>
                         <Setter Target="SongList.Padding" Value="8,8,8,16"/>
                         <Setter Target="ArtistGrid.Padding" Value="8,8,8,16"/>
@@ -672,6 +686,58 @@
                     </StackPanel>
                 </StackPanel>
 
+                <!-- 最近添加：媒体类型筛选（全部 / 音乐 / 视频 / 图片）；WordWrapPanel 在手机窄屏自动换行 -->
+                <StackPanel x:Name="RecentFilterPanel" Margin="0,12,0,0"
+                            Visibility="{Binding IsRecentVisible, Converter={StaticResource BoolToVisibility}}">
+                    <controls:WordWrapPanel x:Name="RecentFilterTabs">
+                        <Button Padding="0" BorderThickness="0" Background="Transparent" Margin="0,0,20,4"
+                                Tag="All" Click="RecentFilter_Click"
+                                Foreground="{Binding IsRecentFilterAll, Converter={StaticResource BoolToTextBrush}}"
+                                AutomationProperties.Name="筛选：全部">
+                            <StackPanel>
+                                <TextBlock Text="全部" FontSize="14"/>
+                                <Rectangle Height="2" Margin="0,5,0,0" Fill="{StaticResource AccentBrush}"
+                                           Visibility="{Binding IsRecentFilterAll, Converter={StaticResource BoolToVisibility}}"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Padding="0" BorderThickness="0" Background="Transparent" Margin="0,0,20,4"
+                                Tag="Music" Click="RecentFilter_Click"
+                                Foreground="{Binding IsRecentFilterMusic, Converter={StaticResource BoolToTextBrush}}"
+                                AutomationProperties.Name="筛选：音乐">
+                            <StackPanel>
+                                <TextBlock Text="音乐" FontSize="14"/>
+                                <Rectangle Height="2" Margin="0,5,0,0" Fill="{StaticResource AccentBrush}"
+                                           Visibility="{Binding IsRecentFilterMusic, Converter={StaticResource BoolToVisibility}}"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Padding="0" BorderThickness="0" Background="Transparent" Margin="0,0,20,4"
+                                Tag="Video" Click="RecentFilter_Click"
+                                Foreground="{Binding IsRecentFilterVideo, Converter={StaticResource BoolToTextBrush}}"
+                                AutomationProperties.Name="筛选：视频">
+                            <StackPanel>
+                                <TextBlock Text="视频" FontSize="14"/>
+                                <Rectangle Height="2" Margin="0,5,0,0" Fill="{StaticResource AccentBrush}"
+                                           Visibility="{Binding IsRecentFilterVideo, Converter={StaticResource BoolToVisibility}}"/>
+                            </StackPanel>
+                        </Button>
+                        <Button Padding="0" BorderThickness="0" Background="Transparent" Margin="0,0,20,4"
+                                Tag="Photos" Click="RecentFilter_Click"
+                                Foreground="{Binding IsRecentFilterPhotos, Converter={StaticResource BoolToTextBrush}}"
+                                AutomationProperties.Name="筛选：图片">
+                            <StackPanel>
+                                <TextBlock Text="图片" FontSize="14"/>
+                                <Rectangle Height="2" Margin="0,5,0,0" Fill="{StaticResource AccentBrush}"
+                                           Visibility="{Binding IsRecentFilterPhotos, Converter={StaticResource BoolToVisibility}}"/>
+                            </StackPanel>
+                        </Button>
+                    </controls:WordWrapPanel>
+                    <!-- 「全部」下按时长 / 专辑排序会自动收窄显示范围，在此明确注明 -->
+                    <TextBlock x:Name="RecentAutoFilterNoteText" Text="{Binding RecentAutoFilterNote}"
+                               Visibility="{Binding HasRecentAutoFilterNote, Converter={StaticResource BoolToVisibility}}"
+                               FontSize="11" Margin="0,2,0,0" TextWrapping="Wrap"
+                               Foreground="{StaticResource AccentBrush}"/>
+                </StackPanel>
+
                 <Rectangle Height="1" Fill="#FFE4E4E4" Margin="0,10,0,0"
                            Visibility="{Binding ShowMusicTabs, Converter={StaticResource BoolToVisibility}}"/>
 
@@ -746,9 +812,11 @@
                                     <MenuFlyoutItem Text="导入文件夹" Command="{Binding AddFolderCommand}"/>
                                     <MenuFlyoutSeparator/>
                                     <MenuFlyoutItem Text="按标题排序" Click="SetSortTitle_Click"/>
-                                    <MenuFlyoutItem Text="按最近添加排序" Click="SetSortDate_Click"/>
-                                    <MenuFlyoutItem Text="按时长排序" Click="SetSortDuration_Click"/>
-                                    <MenuFlyoutItem Text="按专辑排序" Click="SetSortAlbum_Click"/>
+                                    <MenuFlyoutItem x:Name="SortFavoriteDateMenuItem" Text="按最近添加到收藏排序"
+                                                    Visibility="Collapsed" Click="SetSortFavoriteDate_Click"/>
+                                    <MenuFlyoutItem x:Name="SortDateMenuItem" Text="按最近添加排序" Click="SetSortDate_Click"/>
+                                    <MenuFlyoutItem x:Name="SortDurationMenuItem" Text="按时长排序" Click="SetSortDuration_Click"/>
+                                    <MenuFlyoutItem x:Name="SortAlbumMenuItem" Text="按专辑排序" Click="SetSortAlbum_Click"/>
                                 </MenuFlyout>
                             </Button.Flyout>
                         </Button>
@@ -961,7 +1029,7 @@
                                               Visibility="{Binding HasHomeRecent, Converter={StaticResource BoolToVisibility}}">
                                         <ListView.ItemsPanel>
                                             <ItemsPanelTemplate>
-                                                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="{Binding HomeItemWidth}" ItemHeight="64"/>
+                                                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="{Binding HomeItemWidth}" ItemHeight="78"/>
                                             </ItemsPanelTemplate>
                                         </ListView.ItemsPanel>
                                     </ListView>
@@ -978,7 +1046,7 @@
                                               Visibility="{Binding HasHomeTop, Converter={StaticResource BoolToVisibility}}">
                                         <ListView.ItemsPanel>
                                             <ItemsPanelTemplate>
-                                                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="{Binding HomeItemWidth}" ItemHeight="64"/>
+                                                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="{Binding HomeItemWidth}" ItemHeight="78"/>
                                             </ItemsPanelTemplate>
                                         </ListView.ItemsPanel>
                                     </ListView>
@@ -995,7 +1063,7 @@
                                               Visibility="{Binding HasHomeFavorites, Converter={StaticResource BoolToVisibility}}">
                                         <ListView.ItemsPanel>
                                             <ItemsPanelTemplate>
-                                                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="{Binding HomeItemWidth}" ItemHeight="64"/>
+                                                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="{Binding HomeItemWidth}" ItemHeight="78"/>
                                             </ItemsPanelTemplate>
                                         </ListView.ItemsPanel>
                                     </ListView>
@@ -1011,7 +1079,7 @@
                                               SelectionMode="None" IsItemClickEnabled="True" ItemClick="HomeMedia_ItemClick">
                                         <ListView.ItemsPanel>
                                             <ItemsPanelTemplate>
-                                                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="{Binding HomeItemWidth}" ItemHeight="64"/>
+                                                <ItemsWrapGrid Orientation="Horizontal" ItemWidth="{Binding HomeItemWidth}" ItemHeight="78"/>
                                             </ItemsPanelTemplate>
                                         </ListView.ItemsPanel>
                                     </ListView>
@@ -1588,18 +1656,20 @@
                 </Grid.RowDefinitions>
 
                 <!-- 播放控制行：左侧留白 / 中间传输按钮 / 右侧音量、倍速、全屏 -->
+                <!-- 列宽由 ApplyNowPlayingControlsLayout 按窗口宽度设置：宽屏左右等分居中传输按钮，
+                     窄屏右列按内容自适应，避免右侧控制组向左溢出压住“下一首” -->
                 <Grid Grid.Row="0">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition x:Name="NowPlayingLeftColumn" Width="*"/>
                         <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition x:Name="NowPlayingRightColumn" Width="*"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="1" Orientation="Horizontal">
                         <Button Style="{StaticResource PlaybackIconButtonStyle}"
                                 Command="{Binding PreviousCommand}" AutomationProperties.Name="上一首">
                             <FontIcon Glyph="&#xE892;" FontFamily="Segoe MDL2 Assets" FontSize="20"/>
                         </Button>
-                        <Button Style="{StaticResource PlaybackIconButtonStyle}" Width="48" Height="48" Margin="18,0,0,0"
+                        <Button x:Name="NowPlayingPlayButton" Style="{StaticResource PlaybackIconButtonStyle}" Width="48" Height="48" Margin="18,0,0,0"
                                 Command="{Binding TogglePlayPauseCommand}" AutomationProperties.Name="播放或暂停">
                             <Grid Width="40" Height="40">
                                 <Ellipse Stroke="White" StrokeThickness="1.5"/>
@@ -1607,7 +1677,7 @@
                                           FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Grid>
                         </Button>
-                        <Button Style="{StaticResource PlaybackIconButtonStyle}" Margin="18,0,0,0"
+                        <Button x:Name="NowPlayingNextButton" Style="{StaticResource PlaybackIconButtonStyle}" Margin="18,0,0,0"
                                 Command="{Binding NextCommand}" AutomationProperties.Name="下一首">
                             <FontIcon Glyph="&#xE893;" FontFamily="Segoe MDL2 Assets" FontSize="20"/>
                         </Button>

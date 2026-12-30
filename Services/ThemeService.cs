@@ -42,6 +42,9 @@ namespace HyperMedia_Lite.Services
 
         public static Color? CustomAccent { get; private set; }
 
+        /// <summary>当前实际生效的强调色（系统 / 封面 / 手动）。</summary>
+        public static Color CurrentAccentColor { get; private set; } = Color.FromArgb(255, 0x00, 0x89, 0xD0);
+
         private static Color? _dynamicAccent;
 
         /// <summary>
@@ -140,6 +143,7 @@ namespace HyperMedia_Lite.Services
                     break;
             }
             Color accentPressed = Darken(accent, 0.82);
+            CurrentAccentColor = accent;
 
             SetColor("AccentBrush", accent);
             SetColor("AccentPressedBrush", accentPressed);

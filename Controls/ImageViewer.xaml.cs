@@ -22,6 +22,8 @@ namespace HyperMedia_Lite.Controls
     {
         private const float DoubleTapZoomTarget = 2.0f;
         private const float WheelZoomStep = 1.15f;
+        /// <summary>适应窗口翻页、放大后越过边缘继续拖动切图的距离阈值（DIP）。</summary>
+        private const double SwipeThreshold = 72;
 
         public static readonly DependencyProperty SourceProperty =
             DependencyProperty.Register(nameof(Source), typeof(BitmapImage),
@@ -91,16 +93,10 @@ namespace HyperMedia_Lite.Controls
 
         public bool IsAtFitZoom => _lastFitZoom > 0 && Math.Abs(CurrentZoomFactor - _lastFitZoom) < 0.01f;
 
-        /// <summary>适应窗口时显示透明触摸板，放大后交还给 ScrollViewer。</summary>
-        private void UpdateTouchOverlay()
-        {
-            bool show = IsAtFitZoom;
-            if (show != (TouchOverlay.Visibility == Visibility.Visible))
-            {
-                TouchOverlay.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-                DebugLog.Write("TOUCH", $"ImageViewer overlay={(show ? "visible" : "collapsed")}");
-            }
-        }
+        /// <summary>当前是否已放大到超出适应窗口（用于切换“平移 + 边缘越界切图”模式）。</summary>
+        private bool IsZoomedIn => _lastFitZoom > 0
+            ? CurrentZoomFactor > _lastFitZoom + 0.01f
+            : Scroller.ZoomFactor > 1.01f;
 
         private bool _suppressViewChange;
         private float _lastFitZoom = -1f;
@@ -116,6 +112,18 @@ namespace HyperMedia_Lite.Controls
         private readonly TranslateTransform _transitionTranslate = new TranslateTransform();
         private readonly TransformGroup _transitionGroup = new TransformGroup();
 
+        // 换图过渡：上一张定格画面的翻转/旋转、相对缩放（当前 ZoomFactor / 适应缩放）、滚动偏移。
+        private readonly CompositeTransform _previousBaseTransform = new CompositeTransform();
+        private readonly ScaleTransform _previousScale = new ScaleTransform();
+        private readonly TranslateTransform _previousTranslate = new TranslateTransform();
+        private readonly TransformGroup _previousTransformGroup = new TransformGroup();
+        private Storyboard _switchStoryboard;
+        private bool _hasPreviousSnapshot;
+        private bool _imageSwitchActive;
+        private bool _switchAnimationPending;
+        private bool _switchAnimationRunning;
+        private int _switchDirection = 1;
+
         private Storyboard _fadeStoryboard;
         private Storyboard _rotationStoryboard;
         private bool _pendingFit;
@@ -126,15 +134,18 @@ namespace HyperMedia_Lite.Controls
         private float _lastBadgeZoom = -1f;
         private readonly Storyboard _zoomBadgeFade = new Storyboard();
 
-        // 鼠标拖动平移放大后的图片。
+        // 鼠标 / 触摸拖动平移放大后的图片。
         private uint _panPointerId = uint.MaxValue;
-        private uint _touchSwipePointerId = uint.MaxValue;
-        private Point _touchSwipeStart;
-        private bool _touchSwipeHorizontal;
+        private UIElement _panCaptureOwner;
         private Point _panStart;
         private double _panStartX;
         private double _panStartY;
         private bool _panMoved;
+
+        // 触摸单指手势：记录起止滚动偏移；放大后到边缘再多拖动一段距离才切图。
+        private double _touchPanStartOffsetX;
+        private double _touchPanStartOffsetY;
+        private bool _touchPanSwitched;
 
         public ImageViewer()
         {
@@ -145,6 +156,12 @@ namespace HyperMedia_Lite.Controls
             _transitionGroup.Children.Add(_transitionTranslate);
             TheImage.RenderTransform = _transitionGroup;
             TheImage.RenderTransformOrigin = new Point(0.5, 0.5);
+
+            _previousTransformGroup.Children.Add(_previousBaseTransform);
+            _previousTransformGroup.Children.Add(_previousScale);
+            _previousTransformGroup.Children.Add(_previousTranslate);
+            PreviousImage.RenderTransform = _previousTransformGroup;
+            PreviousImage.RenderTransformOrigin = new Point(0.5, 0.5);
 
             _fitRetryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
             _fitRetryTimer.Tick += OnFitRetryTick;
@@ -164,18 +181,7 @@ namespace HyperMedia_Lite.Controls
             Scroller.AddHandler(UIElement.PointerWheelChangedEvent,
                 new PointerEventHandler(Scroller_PointerWheelChanged), true);
 
-            // 触摸屏左右滑动同样会被 ScrollViewer 标记为 Handled，普通 handler 收不到。
-            // 整条 manipulation 链路都用 handledEventsToo 注册，便于确认事件在哪一步丢失。
-            Scroller.AddHandler(UIElement.ManipulationStartingEvent,
-                new ManipulationStartingEventHandler(Scroller_ManipulationStarting), true);
-            Scroller.AddHandler(UIElement.ManipulationStartedEvent,
-                new ManipulationStartedEventHandler(Scroller_ManipulationStarted), true);
-            Scroller.AddHandler(UIElement.ManipulationDeltaEvent,
-                new ManipulationDeltaEventHandler(Scroller_ManipulationDelta), true);
-            Scroller.AddHandler(UIElement.ManipulationCompletedEvent,
-                new ManipulationCompletedEventHandler(Scroller_ManipulationCompleted), true);
-
-            // 触摸滑动改走 Pointer 事件：ScrollViewer 会把 manipulation 吃掉，但 Pointer 可用。
+            // 鼠标拖动平移走 Pointer 事件（触摸由始终可见的 TouchOverlay 统一处理）。
             Scroller.AddHandler(UIElement.PointerPressedEvent,
                 new PointerEventHandler(Scroller_PointerPressed), true);
             Scroller.AddHandler(UIElement.PointerMovedEvent,
@@ -191,8 +197,12 @@ namespace HyperMedia_Lite.Controls
             _touchDeltaLogCount = 0;
             _pinchStartZoom = CurrentZoomFactor;
             _pinchActive = false;
-            e.Handled = true;
-            DebugLog.Write("TOUCH", $"Overlay starting mode={TouchOverlay.ManipulationMode} zoom={_pinchStartZoom:F3}");
+            _touchPanSwitched = false;
+            _touchPanStartOffsetX = Scroller.HorizontalOffset;
+            _touchPanStartOffsetY = Scroller.VerticalOffset;
+            // 这里不标记 Handled：否则会抑制同一元素上的 DoubleTapped 识别。
+            DebugLog.Write("TOUCH", $"Overlay starting mode={TouchOverlay.ManipulationMode} zoom={_pinchStartZoom:F3} " +
+                $"offset=({_touchPanStartOffsetX:F0},{_touchPanStartOffsetY:F0})");
         }
 
         private void TouchOverlay_ManipulationStarted(object sender, ManipulationStartedRoutedEventArgs e)
@@ -203,6 +213,11 @@ namespace HyperMedia_Lite.Controls
 
         private void TouchOverlay_ManipulationDelta(object sender, ManipulationDeltaRoutedEventArgs e)
         {
+            if (e.PointerDeviceType != Windows.Devices.Input.PointerDeviceType.Touch)
+            {
+                return;
+            }
+
             double scale = e.Cumulative.Scale;
             if (!_pinchActive && Math.Abs(scale - 1.0) > 0.02)
             {
@@ -224,6 +239,22 @@ namespace HyperMedia_Lite.Controls
                 return;
             }
 
+            if (_touchPanSwitched)
+            {
+                // 已触发切图，忽略同一次手势的剩余位移，避免连续翻页。
+                e.Handled = true;
+                return;
+            }
+
+            if (IsZoomedIn)
+            {
+                // 放大后：单指拖动平移画面；到左右边缘后继续拖动超过阈值才切图。
+                ApplyZoomedTouchPan(e.Cumulative.Translation.X, e.Cumulative.Translation.Y);
+                TryEdgeSwipe(e.Cumulative.Translation.X, e.Cumulative.Translation.Y);
+                e.Handled = true;
+                return;
+            }
+
             if (_touchDeltaLogCount++ < 6)
             {
                 DebugLog.Write("TOUCH", $"Overlay delta dx={e.Cumulative.Translation.X:F0} " +
@@ -235,16 +266,73 @@ namespace HyperMedia_Lite.Controls
         {
             double dx = e.Cumulative.Translation.X;
             double dy = e.Cumulative.Translation.Y;
-            DebugLog.Write("TOUCH", $"Overlay completed device={e.PointerDeviceType} dx={dx:F0} dy={dy:F0} pinch={_pinchActive}");
+            DebugLog.Write("TOUCH", $"Overlay completed device={e.PointerDeviceType} dx={dx:F0} dy={dy:F0} " +
+                $"pinch={_pinchActive} switched={_touchPanSwitched} zoomed={IsZoomedIn}");
 
-            if (!_pinchActive && e.PointerDeviceType == Windows.Devices.Input.PointerDeviceType.Touch
-                && Math.Abs(dx) > 70 && Math.Abs(dx) > Math.Abs(dy) * 1.3)
+            if (e.PointerDeviceType == Windows.Devices.Input.PointerDeviceType.Touch
+                && !_pinchActive && !_touchPanSwitched)
             {
-                if (dx < 0) SwipeNextRequested?.Invoke(this, EventArgs.Empty);
-                else SwipePreviousRequested?.Invoke(this, EventArgs.Empty);
+                bool horizontal = Math.Abs(dx) > SwipeThreshold && Math.Abs(dx) > Math.Abs(dy) * 1.3;
+                if (IsZoomedIn)
+                {
+                    // 放大状态下 Delta 中未触发时补判一次（例如快速拖动后直接抬手）。
+                    if (horizontal)
+                    {
+                        TryEdgeSwipe(dx, dy);
+                    }
+                }
+                else if (horizontal)
+                {
+                    // 适应窗口：整图可见，直接按滑动方向切换。
+                    if (dx < 0) SwipeNextRequested?.Invoke(this, EventArgs.Empty);
+                    else SwipePreviousRequested?.Invoke(this, EventArgs.Empty);
+                }
             }
             _pinchActive = false;
+            _touchPanSwitched = false;
             e.Handled = true;
+        }
+
+        /// <summary>放大后按手指位移平移放大图（内容跟手，超出范围的部分夹在边缘）。</summary>
+        private void ApplyZoomedTouchPan(double tx, double ty)
+        {
+            double maxX = Math.Max(0, Scroller.ExtentWidth - Scroller.ViewportWidth);
+            double maxY = Math.Max(0, Scroller.ExtentHeight - Scroller.ViewportHeight);
+            ChangeView(CurrentZoomFactor,
+                Clamp(_touchPanStartOffsetX - tx, 0, maxX),
+                Clamp(_touchPanStartOffsetY - ty, 0, maxY));
+        }
+
+        /// <summary>
+        /// 放大后已到达左 / 右边缘，继续朝该方向拖动超过 SwipeThreshold 才切换上一张 / 下一张。
+        /// 返回 true 表示本次手势已经触发切图。
+        /// </summary>
+        private bool TryEdgeSwipe(double tx, double ty)
+        {
+            if (Math.Abs(tx) < SwipeThreshold || Math.Abs(tx) < Math.Abs(ty) * 1.2)
+            {
+                return false;
+            }
+
+            double maxX = Math.Max(0, Scroller.ExtentWidth - Scroller.ViewportWidth);
+            double candidateX = _touchPanStartOffsetX - tx;
+            if (candidateX > maxX + SwipeThreshold)
+            {
+                // 手指向左拖，画面已到右边缘并继续越界 → 下一张。
+                _touchPanSwitched = true;
+                DebugLog.Write("TOUCH", $"Edge swipe next overscroll={candidateX - maxX:F0} zoom={CurrentZoomFactor:F3}");
+                SwipeNextRequested?.Invoke(this, EventArgs.Empty);
+                return true;
+            }
+            if (candidateX < -SwipeThreshold)
+            {
+                // 手指向右拖，画面已到左边缘并继续越界 → 上一张。
+                _touchPanSwitched = true;
+                DebugLog.Write("TOUCH", $"Edge swipe previous overscroll={-candidateX:F0} zoom={CurrentZoomFactor:F3}");
+                SwipePreviousRequested?.Invoke(this, EventArgs.Empty);
+                return true;
+            }
+            return false;
         }
 
         private void TouchOverlay_DoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
@@ -260,29 +348,6 @@ namespace HyperMedia_Lite.Controls
         private int _touchDeltaLogCount;
         private float _pinchStartZoom = 1f;
         private bool _pinchActive;
-
-        private void Scroller_ManipulationStarting(object sender, ManipulationStartingRoutedEventArgs e)
-        {
-            _touchDeltaLogCount = 0;
-            DebugLog.Write("TOUCH", $"ImageViewer starting " +
-                $"mode={Scroller.ManipulationMode} fit={IsAtFitZoom} zoom={CurrentZoomFactor:F3}");
-        }
-
-        private void Scroller_ManipulationStarted(object sender, ManipulationStartedRoutedEventArgs e)
-        {
-            DebugLog.Write("TOUCH", $"ImageViewer started device={e.PointerDeviceType} " +
-                $"pos=({e.Position.X:F0},{e.Position.Y:F0})");
-        }
-
-        private void Scroller_ManipulationDelta(object sender, ManipulationDeltaRoutedEventArgs e)
-        {
-            if (_touchDeltaLogCount++ < 6)
-            {
-                DebugLog.Write("TOUCH", $"ImageViewer delta device={e.PointerDeviceType} " +
-                    $"x={e.Cumulative.Translation.X:F0} y={e.Cumulative.Translation.Y:F0} " +
-                    $"isInertial={e.IsInertial}");
-            }
-        }
 
         private static void OnSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
@@ -444,6 +509,237 @@ namespace HyperMedia_Lite.Controls
             }
         }
 
+        /// <summary>当前是否正在换图过渡（定格旧图 / 等待新图适应 / 播放动画）。</summary>
+        public bool IsSwitchTransitionRunning =>
+            _imageSwitchActive || _switchAnimationPending || _switchAnimationRunning;
+
+        /// <summary>
+        /// 开始切换图片：把当前画面定格到 PreviousImage 并暂时隐藏新图，
+        /// 避免换源瞬间闪断；高清图加载完成后调用 PlayImageSwitch 播放过渡。
+        /// </summary>
+        public void BeginImageSwitch()
+        {
+            _switchAnimationPending = false;
+            _imageSwitchActive = true;
+            _pendingFadeIn = false;
+            _fadeInTimer.Stop();
+            _fadeStoryboard?.Stop();
+            bool wasAnimating = _switchAnimationRunning;
+            _switchStoryboard?.Stop();
+            _switchStoryboard = null;
+            _switchAnimationRunning = false;
+
+            // 重置新图过渡基底；旧图定格层保持其快照变换。
+            _transitionScale.ScaleX = _transitionScale.ScaleY = 1;
+            _transitionTranslate.X = _transitionTranslate.Y = 0;
+
+            if (wasAnimating)
+            {
+                // 上一段过渡还没播完又切图：先把它立即落定到新图，
+                // 再把这张新图作为旧画面定格，避免回跳到更早的图片。
+                TheImage.Opacity = 1;
+                HidePreviousSnapshot();
+            }
+            else if (_hasPreviousSnapshot && PreviousImage.Visibility == Visibility.Visible)
+            {
+                // 上一次切图仍在加载：保留当前定格画面，不让占位缩略图闪回。
+                TheImage.Opacity = 0;
+                return;
+            }
+
+            if (TheImage.Source != null && TheImage.Opacity > 0.01 && _lastFitZoom > 0
+                && TheImage.ActualWidth > 0 && TheImage.ActualHeight > 0)
+            {
+                // 把旧图连同当前缩放 / 平移 / 旋转 / 翻转一起复刻到覆盖层：
+                // 覆盖层按适应窗口铺满视口，先绕中心放缩到当前 ZoomFactor，再按滚动偏移平移。
+                PreviousImage.Source = TheImage.Source;
+                double zoom = Scroller.ZoomFactor > 0.001 ? Scroller.ZoomFactor : CurrentZoomFactor;
+                double ratio = zoom > 0.001 ? zoom / _lastFitZoom : 1;
+                _previousBaseTransform.ScaleX = _imageTransform.ScaleX;
+                _previousBaseTransform.ScaleY = _imageTransform.ScaleY;
+                _previousBaseTransform.Rotation = _imageTransform.Rotation;
+                _previousScale.ScaleX = _previousScale.ScaleY = ratio;
+                _previousTranslate.X = -Scroller.HorizontalOffset;
+                _previousTranslate.Y = -Scroller.VerticalOffset;
+                PreviousImage.Opacity = 1;
+                PreviousImage.Visibility = Visibility.Visible;
+                _hasPreviousSnapshot = true;
+            }
+            TheImage.Opacity = 0;
+        }
+
+        /// <summary>
+        /// 新图加载完成并换源后调用：等待适应窗口完成时播放切换过渡。
+        /// direction：+1 下一张，-1 上一张（滑动过渡据此决定滑入 / 滑出方向）。
+        /// </summary>
+        public void PlayImageSwitch(int direction = 0)
+        {
+            _imageSwitchActive = true;
+            _switchAnimationPending = true;
+            _switchDirection = direction == 0 ? 1 : direction;
+            ResetView();
+        }
+
+        /// <summary>取消本次切图过渡（加载失败或关闭灯箱），恢复当前画面并清除定格层。</summary>
+        public void CancelImageSwitch()
+        {
+            _fadeStoryboard?.Stop();
+            _switchStoryboard?.Stop();
+            _switchStoryboard = null;
+            _switchAnimationRunning = false;
+            _switchAnimationPending = false;
+            _imageSwitchActive = false;
+            _pendingFadeIn = false;
+            _fadeInTimer.Stop();
+            _transitionScale.ScaleX = _transitionScale.ScaleY = 1;
+            _transitionTranslate.X = _transitionTranslate.Y = 0;
+            TheImage.Opacity = 1;
+            HidePreviousSnapshot();
+        }
+
+        /// <summary>关闭灯箱时清空图片与过渡状态，避免下次打开时闪现上一张。</summary>
+        public void ClearImage()
+        {
+            CancelImageSwitch();
+            Source = null;
+            _fitRetryTimer.Stop();
+            _pendingFit = false;
+            _lastFitZoom = -1f;
+            _targetZoom = -1f;
+            TheImage.Opacity = 1;
+        }
+
+        private void HidePreviousSnapshot()
+        {
+            _hasPreviousSnapshot = false;
+            PreviousImage.Visibility = Visibility.Collapsed;
+            PreviousImage.Source = null;
+            PreviousImage.Opacity = 1;
+            _previousTranslate.X = _previousTranslate.Y = 0;
+            _previousScale.ScaleX = _previousScale.ScaleY = 1;
+            _previousBaseTransform.ScaleX = 1;
+            _previousBaseTransform.ScaleY = 1;
+            _previousBaseTransform.Rotation = 0;
+        }
+
+        private void StartSwitchAnimation(int direction)
+        {
+            _switchAnimationPending = false;
+            _imageSwitchActive = false;
+            string kind = PhotoViewerSettings.Transition;
+            if (string.IsNullOrEmpty(kind))
+            {
+                kind = "Fade";
+            }
+
+            _fadeStoryboard?.Stop();
+            _switchStoryboard?.Stop();
+            _switchStoryboard = null;
+            _transitionScale.ScaleX = _transitionScale.ScaleY = 1;
+            _transitionTranslate.X = _transitionTranslate.Y = 0;
+            TheImage.Opacity = 0;
+            bool hasPrevious = _hasPreviousSnapshot && PreviousImage.Visibility == Visibility.Visible;
+
+            if (kind == "None")
+            {
+                TheImage.Opacity = 1;
+                HidePreviousSnapshot();
+                DebugLog.Write("PHOTO", "switch transition None");
+                return;
+            }
+
+            var storyboard = new Storyboard();
+            void Add(DependencyObject target, string property, double from, double to,
+                double milliseconds, double delayMilliseconds = 0)
+            {
+                var animation = new DoubleAnimation
+                {
+                    From = from,
+                    To = to,
+                    Duration = TimeSpan.FromMilliseconds(milliseconds),
+                    EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+                };
+                if (delayMilliseconds > 0)
+                {
+                    animation.BeginTime = TimeSpan.FromMilliseconds(delayMilliseconds);
+                }
+                Storyboard.SetTarget(animation, target);
+                Storyboard.SetTargetProperty(animation, property);
+                storyboard.Children.Add(animation);
+            }
+
+            double panOffset = Math.Max(48, Math.Min(120, Scroller.ViewportWidth * 0.16));
+
+            // 上一张定格层的退出动画。
+            if (hasPrevious)
+            {
+                switch (kind)
+                {
+                    case "Pan":
+                        Add(PreviousImage, "Opacity", 1, 0, 200);
+                        Add(_previousTranslate, "X", _previousTranslate.X,
+                            _previousTranslate.X - direction * panOffset, 240);
+                        break;
+                    case "Zoom":
+                        Add(PreviousImage, "Opacity", 1, 0, 240);
+                        Add(_previousScale, "ScaleX", _previousScale.ScaleX, _previousScale.ScaleX * 1.04, 240);
+                        Add(_previousScale, "ScaleY", _previousScale.ScaleY, _previousScale.ScaleY * 1.04, 240);
+                        break;
+                    case "Flicker":
+                        Add(PreviousImage, "Opacity", 1, 0, 180);
+                        break;
+                    default:
+                        Add(PreviousImage, "Opacity", 1, 0, 200);
+                        break;
+                }
+            }
+
+            // 新图的进入动画。
+            switch (kind)
+            {
+                case "Zoom":
+                    Add(TheImage, "Opacity", 0, 1, 220);
+                    Add(_transitionScale, "ScaleX", 1.06, 1, 260);
+                    Add(_transitionScale, "ScaleY", 1.06, 1, 260);
+                    break;
+                case "Pan":
+                    double from = direction >= 0 ? panOffset : -panOffset;
+                    Add(TheImage, "Opacity", 0, 1, 200);
+                    Add(_transitionTranslate, "X", from, 0, 240);
+                    break;
+                case "Flicker":
+                    Add(TheImage, "Opacity", 0, 0.35, 80);
+                    Add(TheImage, "Opacity", 0.35, 1, 140, 80);
+                    Add(_transitionScale, "ScaleX", 1.02, 1, 240);
+                    Add(_transitionScale, "ScaleY", 1.02, 1, 240);
+                    break;
+                default:
+                    Add(TheImage, "Opacity", 0, 1, 200);
+                    break;
+            }
+
+            storyboard.Completed += (s, args) =>
+            {
+                if (!ReferenceEquals(_switchStoryboard, storyboard))
+                {
+                    return;
+                }
+                _switchAnimationRunning = false;
+                _transitionScale.ScaleX = _transitionScale.ScaleY = 1;
+                _transitionTranslate.X = _transitionTranslate.Y = 0;
+                TheImage.Opacity = 1;
+                HidePreviousSnapshot();
+                DebugLog.Write("PHOTO", $"switch transition {kind} completed direction={direction} " +
+                    $"hasPrevious={hasPrevious}");
+            };
+
+            _switchStoryboard = storyboard;
+            _switchAnimationRunning = true;
+            storyboard.Begin();
+            DebugLog.Write("PHOTO", $"switch transition {kind} start direction={direction} " +
+                $"hasPrevious={hasPrevious} zoom={CurrentZoomFactor:F3}");
+        }
+
         /// <summary>换图过渡动画：Fade / Zoom / Pan / Flicker。</summary>
         public void FadeIn(string transition = null)
         {
@@ -557,10 +853,17 @@ namespace HyperMedia_Lite.Controls
             // 适应窗口时显式把滚动位置归零：只改 ZoomFactor 会保留上一张图片的
             // 滚动偏移，新图片可能停在非中心位置。
             ChangeView(fit, 0, 0);
-            UpdateTouchOverlay();
             LoadingRing.Visibility = Visibility.Collapsed;
             LoadingRing.IsActive = false;
-            TheImage.Opacity = UwpCompat.HasContractV2 ? 1 : TheImage.Opacity;
+            if (_switchAnimationPending)
+            {
+                // 新图已适应窗口，此时才开始过渡，避免在缩放 / 定位完成前播放动画。
+                StartSwitchAnimation(_switchDirection);
+            }
+            else if (!_imageSwitchActive)
+            {
+                TheImage.Opacity = UwpCompat.HasContractV2 ? 1 : TheImage.Opacity;
+            }
         }
 
         private void ChangeView(float zoom, double? offsetX = null, double? offsetY = null)
@@ -607,54 +910,6 @@ namespace HyperMedia_Lite.Controls
             ZoomAt(position, target / CurrentZoomFactor);
             e.Handled = true;
             DoubleTappedOccurred?.Invoke(this, EventArgs.Empty);
-        }
-
-        /// <summary>
-        /// 触摸滑动 / 鼠标拖动翻页：仅在适应窗口时触发，放大后拖动仍然用于平移画面。
-        /// </summary>
-        private void Scroller_ManipulationCompleted(object sender, ManipulationCompletedRoutedEventArgs e)
-        {
-            double logDx = e.Cumulative.Translation.X;
-            double logDy = e.Cumulative.Translation.Y;
-            DebugLog.Write("TOUCH", $"ImageViewer completed device={e.PointerDeviceType} " +
-                $"dx={logDx:F0} dy={logDy:F0} vx={e.Velocities.Linear.X:F2} " +
-                $"fit={IsAtFitZoom} lastFit={_lastFitZoom:F3} zoom={CurrentZoomFactor:F3}");
-
-            // 只让触摸屏单指左右滑切图；触摸板仍按滚轮模式设置处理。
-            if (e.PointerDeviceType != Windows.Devices.Input.PointerDeviceType.Touch)
-            {
-                return;
-            }
-            if (!IsAtFitZoom || _lastFitZoom <= 0)
-            {
-                return;
-            }
-
-            double dx = e.Cumulative.Translation.X;
-            double dy = e.Cumulative.Translation.Y;
-            // UWP 的速度字段叫 Linear（Point，DIP/毫秒），Cumulative / Velocities 都是结构体。
-            double vx = e.Velocities.Linear.X;
-            bool horizontal = Math.Abs(dx) >= Math.Abs(dy) * 1.3;
-            bool dragged = Math.Abs(dx) > 70 && horizontal;
-            bool flicked = Math.Abs(vx) > 1.4 && Math.Abs(dx) > 20 && horizontal;
-
-            DebugLog.Write("TOUCH", $"swipe dx={dx:F0} dy={dy:F0} vx={vx:F2} " +
-                $"dragged={dragged} flicked={flicked} zoom={CurrentZoomFactor:F3}");
-
-            if (!dragged && !flicked)
-            {
-                return;
-            }
-
-            if (dx < 0)
-            {
-                SwipeNextRequested?.Invoke(this, EventArgs.Empty);
-            }
-            else
-            {
-                SwipePreviousRequested?.Invoke(this, EventArgs.Empty);
-            }
-            e.Handled = true;
         }
 
         private void Scroller_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
@@ -756,28 +1011,7 @@ namespace HyperMedia_Lite.Controls
         private void Scroller_PointerPressed(object sender, PointerRoutedEventArgs e)
         {
             var point = e.GetCurrentPoint(Scroller);
-            bool touch = point.PointerDevice.PointerDeviceType
-                == Windows.Devices.Input.PointerDeviceType.Touch;
-            DebugLog.Write("TOUCH", $"ImageViewer pressed device={point.PointerDevice.PointerDeviceType} " +
-                $"id={e.Pointer.PointerId} fit={IsAtFitZoom} zoom={CurrentZoomFactor:F3}");
-
-            if (touch && IsAtFitZoom)
-            {
-                // 适应窗口时用 Pointer 自己判定左右滑动，不依赖被 ScrollViewer 吃掉的 manipulation。
-                _touchSwipePointerId = e.Pointer.PointerId;
-                _touchSwipeStart = point.Position;
-                _touchSwipeHorizontal = false;
-                _touchDeltaLogCount = 0;
-                // 关掉 ScrollViewer 的手势处理，否则 Direct Manipulation 会在按下后
-                // 立刻吞掉后续 Pointer / Manipulation 事件。
-                Scroller.ManipulationMode = ManipulationModes.None;
-                DebugLog.Write("TOUCH", $"ImageViewer touch mode -> None");
-                Scroller.CapturePointer(e.Pointer);
-                e.Handled = true;
-                return;
-            }
-
-            // 适应窗口时没有可平移的内容，保留双击缩放；放大后才接管鼠标拖动。
+            // 触摸由 TouchOverlay 的 Manipulation 事件统一处理；这里只接管鼠标拖动。
             if (!IsMousePointer(e) || IsAtFitZoom)
             {
                 return;
@@ -792,28 +1026,14 @@ namespace HyperMedia_Lite.Controls
             _panStartX = Scroller.HorizontalOffset;
             _panStartY = Scroller.VerticalOffset;
             _panMoved = false;
-            Scroller.CapturePointer(e.Pointer);
+            _panCaptureOwner = (sender as UIElement) ?? Scroller;
+            _panCaptureOwner.CapturePointer(e.Pointer);
+            DebugLog.Write("TOUCH", $"ImageViewer mouse pan pressed id={e.Pointer.PointerId} " +
+                $"fit={IsAtFitZoom} zoom={CurrentZoomFactor:F3}");
         }
 
         private void Scroller_PointerMoved(object sender, PointerRoutedEventArgs e)
         {
-            if (_touchSwipePointerId == e.Pointer.PointerId)
-            {
-                Point touchPoint = e.GetCurrentPoint(Scroller).Position;
-                double tx = touchPoint.X - _touchSwipeStart.X;
-                double ty = touchPoint.Y - _touchSwipeStart.Y;
-                if (Math.Abs(tx) > 12 && Math.Abs(tx) > Math.Abs(ty) * 1.2)
-                {
-                    _touchSwipeHorizontal = true;
-                }
-                if (_touchDeltaLogCount++ < 6)
-                {
-                    DebugLog.Write("TOUCH", $"ImageViewer pointer move dx={tx:F0} dy={ty:F0} horizontal={_touchSwipeHorizontal}");
-                }
-                e.Handled = true;
-                return;
-            }
-
             if (_panPointerId != e.Pointer.PointerId)
             {
                 return;
@@ -838,63 +1058,54 @@ namespace HyperMedia_Lite.Controls
 
         private void Scroller_PointerReleased(object sender, PointerRoutedEventArgs e)
         {
-            if (_touchSwipePointerId == e.Pointer.PointerId)
-            {
-                Point touchPoint = e.GetCurrentPoint(Scroller).Position;
-                double dx = touchPoint.X - _touchSwipeStart.X;
-                double dy = touchPoint.Y - _touchSwipeStart.Y;
-                bool touchCaptured = false;
-                foreach (var capturedPointer in Scroller.PointerCaptures)
-                {
-                    if (capturedPointer.PointerId == e.Pointer.PointerId)
-                    {
-                        touchCaptured = true;
-                        break;
-                    }
-                }
-                if (touchCaptured)
-                {
-                    Scroller.ReleasePointerCapture(e.Pointer);
-                }
-                _touchSwipePointerId = uint.MaxValue;
-                _touchSwipeHorizontal = false;
-                Scroller.ManipulationMode = ManipulationModes.All;
-                DebugLog.Write("TOUCH", $"ImageViewer touch mode -> All");
-
-                bool horizontal = Math.Abs(dx) > 70 && Math.Abs(dx) > Math.Abs(dy) * 1.3;
-                DebugLog.Write("TOUCH", $"ImageViewer pointer release dx={dx:F0} dy={dy:F0} horizontal={horizontal}");
-                if (horizontal)
-                {
-                    if (dx < 0)
-                    {
-                        SwipeNextRequested?.Invoke(this, EventArgs.Empty);
-                    }
-                    else
-                    {
-                        SwipePreviousRequested?.Invoke(this, EventArgs.Empty);
-                    }
-                }
-                e.Handled = true;
-                return;
-            }
-
             if (_panPointerId != e.Pointer.PointerId)
             {
                 return;
             }
             _panPointerId = uint.MaxValue;
-            bool captured = false;
-            foreach (var capturedPointer in Scroller.PointerCaptures)
+            ReleasePanCapture(e.Pointer.PointerId);
+        }
+
+        private void ReleasePanCapture(uint pointerId)
+        {
+            UIElement owner = _panCaptureOwner;
+            _panCaptureOwner = null;
+            if (owner == null)
             {
-                if (capturedPointer.PointerId == e.Pointer.PointerId)
+                return;
+            }
+            foreach (var capturedPointer in owner.PointerCaptures)
+            {
+                if (capturedPointer.PointerId == pointerId)
                 {
-                    captured = true;
+                    owner.ReleasePointerCapture(capturedPointer);
                     break;
                 }
             }
-            if (captured)
+        }
+
+        // TouchOverlay 始终显示，鼠标拖动 / 滚轮从覆盖层转发给 Scroller 同一套处理逻辑。
+        private void TouchOverlay_PointerPressed(object sender, PointerRoutedEventArgs e)
+        {
+            Scroller_PointerPressed(sender, e);
+        }
+
+        private void TouchOverlay_PointerMoved(object sender, PointerRoutedEventArgs e)
+        {
+            Scroller_PointerMoved(sender, e);
+        }
+
+        private void TouchOverlay_PointerReleased(object sender, PointerRoutedEventArgs e)
+        {
+            Scroller_PointerReleased(sender, e);
+        }
+
+        private void TouchOverlay_PointerCaptureLost(object sender, PointerRoutedEventArgs e)
+        {
+            if (_panPointerId == e.Pointer.PointerId)
             {
-                Scroller.ReleasePointerCapture(e.Pointer);
+                _panPointerId = uint.MaxValue;
+                _panCaptureOwner = null;
             }
         }
 
@@ -942,13 +1153,14 @@ namespace HyperMedia_Lite.Controls
                 _targetZoom = zoom;
                 _lastOffsetX = Scroller.HorizontalOffset;
                 _lastOffsetY = Scroller.VerticalOffset;
-                UpdateTouchOverlay();
             }
             if ((e.IsIntermediate || !IsAtFitZoom) && Math.Abs(zoom - _lastBadgeZoom) > 0.005f)
             {
                 _lastBadgeZoom = zoom;
                 ShowZoomBadge();
             }
+
+            // 触摸层始终显示；无需按缩放状态切换可见性。
 
             if (_pendingFadeIn && !e.IsIntermediate)
             {

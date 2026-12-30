@@ -82,6 +82,8 @@ namespace HyperMedia_Lite
             _viewModel.IsCompact = Window.Current.Bounds.Width < 641;
             ApplyNavRailLayout();
             ApplyMiniPlayerLayout();
+            ApplyNowPlayingControlsLayout();
+            ApplySortMenuVisibility();
 
             // Mobile：隐藏桌面专属功能入口。
             if (UwpCompat.IsMobile)
@@ -94,7 +96,7 @@ namespace HyperMedia_Lite
                 NowPlayingFullscreenButton.Visibility = Visibility.Collapsed;
             }
 
-            // 触摸/鼠标左右滑动翻页（放大后滑动仍为平移画面）。
+            // 触摸左右滑动翻页：适应窗口时直接切换；放大后先平移，越界继续拖动一段距离才切换。
             PhotoViewer.SwipeNextRequested += (s, args) => PhotoNext_Click(this, new RoutedEventArgs());
             PhotoViewer.SwipePreviousRequested += (s, args) => PhotoPrevious_Click(this, new RoutedEventArgs());
             PhotoViewer.WheelNextRequested += (s, args) => PhotoNext_Click(this, new RoutedEventArgs());
@@ -108,6 +110,7 @@ namespace HyperMedia_Lite
             Loaded -= MainPage_Loaded;
             ApplyNavRailLayout();
             ApplyMiniPlayerLayout();
+            ApplyNowPlayingControlsLayout();
             HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("MainPage_Loaded begin");
             await _viewModel.InitializeAsync();
             HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("MainPage initialized");
@@ -130,6 +133,8 @@ namespace HyperMedia_Lite
             ApplyNavRailLayout();
             // 设置页可能修改了迷你播放条的信息优先级。
             ApplyMiniPlayerLayout();
+            ApplyNowPlayingControlsLayout();
+            ApplySortMenuVisibility();
 
             // 从设置 / 编辑页返回时重新接管标题栏拖动区。
             try { Window.Current.SetTitleBar(AppTitleBar); } catch { }
@@ -400,7 +405,7 @@ namespace HyperMedia_Lite
             }
             else if (PhotoOverlay.Visibility == Visibility.Visible)
             {
-                PhotoOverlay.Visibility = Visibility.Collapsed;
+                ClosePhotoOverlay();
             }
             else if (MenuOverlay.Visibility == Visibility.Visible)
             {
@@ -427,6 +432,15 @@ namespace HyperMedia_Lite
             if (sender is Button button && button.Tag is string tag && int.TryParse(tag, out int index))
             {
                 _viewModel.SetTab(index);
+            }
+        }
+
+        private void RecentFilter_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is Button button && button.Tag is string tag
+                && Enum.TryParse(tag, out RecentMediaFilter filter))
+            {
+                _viewModel.SetRecentFilter(filter);
             }
         }
 
@@ -566,22 +580,39 @@ namespace HyperMedia_Lite
 
         private void SetSortTitle_Click(object sender, RoutedEventArgs e)
         {
-            _viewModel.SortIndex = 0;
+            _viewModel.SetSortMode(SortMode.Title);
         }
 
         private void SetSortDate_Click(object sender, RoutedEventArgs e)
         {
-            _viewModel.SortIndex = 1;
+            _viewModel.SetSortMode(SortMode.DateCreated);
+        }
+
+        private void SetSortFavoriteDate_Click(object sender, RoutedEventArgs e)
+        {
+            _viewModel.SetSortMode(SortMode.FavoriteDate);
         }
 
         private void SetSortDuration_Click(object sender, RoutedEventArgs e)
         {
-            _viewModel.SortIndex = 2;
+            _viewModel.SetSortMode(SortMode.Duration);
         }
 
         private void SetSortAlbum_Click(object sender, RoutedEventArgs e)
         {
-            _viewModel.SortIndex = 3;
+            _viewModel.SetSortMode(SortMode.Album);
+        }
+
+        /// <summary>窄屏「更多」菜单里的排序项与当前视图可用排序保持一致。</summary>
+        private void ApplySortMenuVisibility()
+        {
+            SortFavoriteDateMenuItem.Visibility = _viewModel.CanSortByFavoriteDate
+                ? Visibility.Visible : Visibility.Collapsed;
+            SortDateMenuItem.Text = "按" + _viewModel.DateSortLabel + "排序";
+            SortDurationMenuItem.Visibility = _viewModel.CanSortByDuration
+                ? Visibility.Visible : Visibility.Collapsed;
+            SortAlbumMenuItem.Visibility = _viewModel.CanSortByAlbum
+                ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void AlbumGrid_ItemClick(object sender, ItemClickEventArgs e)
@@ -742,8 +773,7 @@ namespace HyperMedia_Lite
             }
             if (PhotoOverlay.Visibility == Visibility.Visible)
             {
-                PhotoOverlay.Visibility = Visibility.Collapsed;
-                UpdateTitleBarAppearance();
+                ClosePhotoOverlay();
                 e.Handled = true;
                 return;
             }
@@ -1058,6 +1088,13 @@ namespace HyperMedia_Lite
             {
                 ApplyVideoStretch();
             }
+            if (e.PropertyName == nameof(MainViewModel.CanSortByDuration)
+                || e.PropertyName == nameof(MainViewModel.CanSortByAlbum)
+                || e.PropertyName == nameof(MainViewModel.CanSortByFavoriteDate)
+                || e.PropertyName == nameof(MainViewModel.DateSortLabel))
+            {
+                ApplySortMenuVisibility();
+            }
             if (e.PropertyName == "CurrentLyricText")
             {
                 UpdateLyricHighlight();
@@ -1135,8 +1172,28 @@ namespace HyperMedia_Lite
             _viewModel.IsCompact = Window.Current.Bounds.Width < 641;
             ApplyNavRailLayout();
             ApplyMiniPlayerLayout();
+            ApplyNowPlayingControlsLayout();
             UpdateNowPlayingArtScale();
             UpdateLyricHighlight();
+        }
+
+        /// <summary>
+        /// 正在播放页底部控制行：宽屏时左右等分剩余空间，让传输按钮保持居中；
+        /// 窄屏 / 中等宽度下右侧控制组（播放顺序、音量、倍速、全屏或更多）可能比星号列更宽，
+        /// 此时右列改为 Auto 由内容决定宽度，剩余空间全部留给左侧占位，避免压住「下一首」。
+        /// </summary>
+        private void ApplyNowPlayingControlsLayout()
+        {
+            try
+            {
+                double windowWidth = Window.Current.Bounds.Width;
+                bool centered = windowWidth >= 900;
+                NowPlayingLeftColumn.Width = new GridLength(1, GridUnitType.Star);
+                NowPlayingRightColumn.Width = centered
+                    ? new GridLength(1, GridUnitType.Star)
+                    : GridLength.Auto;
+            }
+            catch { }
         }
 
         /// <summary>
@@ -1654,7 +1711,7 @@ namespace HyperMedia_Lite
             _ = ShowPhotoAsync();
         }
 
-        private async System.Threading.Tasks.Task ShowPhotoAsync()
+        private async System.Threading.Tasks.Task ShowPhotoAsync(int direction = 0)
         {
             if (_photoIndex < 0 || _photoIndex >= _photoItems.Count)
             {
@@ -1668,6 +1725,8 @@ namespace HyperMedia_Lite
             Filmstrip.SelectedIndex = _photoIndex;
             CenterFilmstripItem(_photoIndex);
             UpdateFilmstripHighlight();
+            // 先定格当前画面再重置旋转 / 翻转，载入完成后由 PlayImageSwitch 播放过渡。
+            PhotoViewer.BeginImageSwitch();
             _photoRotation = 0;
             _flipH = 1;
             _flipV = 1;
@@ -1693,20 +1752,21 @@ namespace HyperMedia_Lite
 
             if (fullImage == null)
             {
+                PhotoViewer.CancelImageSwitch();
                 PhotoFailedPanel.Visibility = Visibility.Visible;
                 return;
             }
 
             PhotoViewer.IsPlaceholder = false;
             PhotoViewer.Source = fullImage;
-            PhotoViewer.ResetView();
+            PhotoViewer.PlayImageSwitch(direction);
             SyncZoomSlider();
 
             // 灯箱刚显示时布局可能还在稳定，稍后再居中一次；
-            // 若用户已经手动缩放（不再处于适应窗口）则不打扰。
+            // 若用户已经手动缩放（不再处于适应窗口）或过渡动画仍在进行则不打扰。
             await System.Threading.Tasks.Task.Delay(120);
             if (loadId == _photoLoadId && PhotoOverlay.Visibility == Visibility.Visible
-                && PhotoViewer.IsAtFitZoom)
+                && PhotoViewer.IsAtFitZoom && !PhotoViewer.IsSwitchTransitionRunning)
             {
                 PhotoViewer.ResetView();
                 SyncZoomSlider();
@@ -2066,8 +2126,9 @@ namespace HyperMedia_Lite
                     int index = _photoItems.IndexOf(media);
                     if (index >= 0 && index != _photoIndex)
                     {
+                        int direction = index > _photoIndex ? 1 : -1;
                         _photoIndex = index;
-                        _ = ShowPhotoAsync();
+                        _ = ShowPhotoAsync(direction);
                     }
                     DebugLog.Write("TOUCH", $"Filmstrip overlay tap index={index}");
                     return;
@@ -2090,8 +2151,9 @@ namespace HyperMedia_Lite
                 $"offset={viewer.HorizontalOffset:F0}");
             if (fallback >= 0 && fallback < _photoItems.Count && fallback != _photoIndex)
             {
+                int direction = fallback > _photoIndex ? 1 : -1;
                 _photoIndex = fallback;
-                _ = ShowPhotoAsync();
+                _ = ShowPhotoAsync(direction);
             }
         }
 
@@ -2168,8 +2230,9 @@ namespace HyperMedia_Lite
             {
                 return;
             }
+            int direction = index > _photoIndex ? 1 : -1;
             _photoIndex = index;
-            _ = ShowPhotoAsync();
+            _ = ShowPhotoAsync(direction);
         }
 
         private void SlideShow_Click(object sender, RoutedEventArgs e)
@@ -2225,7 +2288,7 @@ namespace HyperMedia_Lite
                 return;
             }
             _photoIndex = (_photoIndex - 1 + _photoItems.Count) % _photoItems.Count;
-            _ = ShowPhotoAsync();
+            _ = ShowPhotoAsync(-1);
         }
 
         private void PhotoNext_Click(object sender, RoutedEventArgs e)
@@ -2235,12 +2298,20 @@ namespace HyperMedia_Lite
                 return;
             }
             _photoIndex = (_photoIndex + 1) % _photoItems.Count;
-            _ = ShowPhotoAsync();
+            _ = ShowPhotoAsync(1);
         }
 
         private void ClosePhoto_Click(object sender, RoutedEventArgs e)
         {
+            ClosePhotoOverlay();
+        }
+
+        private void ClosePhotoOverlay()
+        {
             StopSlideShow();
+            // 作废尚未完成的图片加载回调，并清空查看器与过渡状态。
+            _photoLoadId++;
+            PhotoViewer.ClearImage();
             PhotoOverlay.Visibility = Visibility.Collapsed;
             UpdateTitleBarAppearance();
             UpdateDisplayRequest();
