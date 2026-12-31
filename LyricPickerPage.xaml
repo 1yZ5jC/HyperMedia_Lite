@@ -7,39 +7,17 @@
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
 
-    <Grid Background="{StaticResource NowPlayingBackdropBrush}" RequestedTheme="Dark">
-        <VisualStateManager.VisualStateGroups>
-            <VisualStateGroup>
-                <!-- 窄窗是默认布局：候选列表在上、歌词预览在下 -->
-                <VisualState x:Name="NarrowLayout"/>
-                <!-- 宽窗：左右分栏，按钮恢复常规宽度 -->
-                <VisualState x:Name="WideLayout">
-                    <VisualState.StateTriggers>
-                        <AdaptiveTrigger MinWindowWidth="641"/>
-                    </VisualState.StateTriggers>
-                    <VisualState.Setters>
-                        <Setter Target="CandidateBorder.(Grid.RowSpan)" Value="2"/>
-                        <Setter Target="CandidateBorder.(Grid.ColumnSpan)" Value="1"/>
-                        <Setter Target="CandidateBorder.Margin" Value="0"/>
-                        <Setter Target="PreviewBorder.(Grid.Row)" Value="0"/>
-                        <Setter Target="PreviewBorder.(Grid.Column)" Value="1"/>
-                        <Setter Target="PreviewBorder.(Grid.RowSpan)" Value="2"/>
-                        <Setter Target="PreviewBorder.(Grid.ColumnSpan)" Value="1"/>
-                        <Setter Target="PreviewBorder.Margin" Value="10,0,0,0"/>
-                    </VisualState.Setters>
-                </VisualState>
-            </VisualStateGroup>
-        </VisualStateManager.VisualStateGroups>
-
+    <Grid x:Name="RootGrid" Background="{StaticResource NowPlayingBackdropBrush}" RequestedTheme="Dark"
+          SizeChanged="RootGrid_SizeChanged">
         <Grid.RowDefinitions>
-            <RowDefinition Height="56"/>
+            <RowDefinition x:Name="TitleRowDefinition" Height="56"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
         <!-- 标题栏 -->
-        <Grid Grid.Row="0" Padding="16,0" Background="#99000000">
+        <Grid x:Name="TitleBarGrid" Grid.Row="0" Padding="16,0" Background="#99000000">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="*"/>
@@ -57,10 +35,10 @@
                        MaxWidth="140" TextTrimming="CharacterEllipsis"/>
         </Grid>
 
-        <!-- 搜索区：纵向排列，宽窄窗都适用 -->
-        <Border Grid.Row="1" Background="#22FFFFFF" BorderBrush="#33FFFFFF" BorderThickness="1"
+        <!-- 搜索区：竖屏纵向三行；横屏矮窗口由 ApplyLayout 改为单行排列 -->
+        <Border x:Name="SearchBorder" Grid.Row="1" Background="#22FFFFFF" BorderBrush="#33FFFFFF" BorderThickness="1"
                 Margin="16,8,16,0" Padding="10,8">
-            <Grid>
+            <Grid x:Name="SearchGrid">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
@@ -69,40 +47,41 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <TextBlock Grid.Row="0" Grid.Column="0" Text="歌名" FontSize="12" Foreground="#AAFFFFFF"
+                <TextBlock x:Name="TitleLabel" Grid.Row="0" Grid.Column="0" Text="歌名" FontSize="12" Foreground="#AAFFFFFF"
                            VerticalAlignment="Center" Margin="0,0,8,0"/>
-                <TextBox x:Name="TitleBox" Grid.Row="0" Grid.Column="1" PlaceholderText="输入歌名"
+                <TextBox x:Name="TitleBox" Grid.Row="0" Grid.Column="1" Grid.ColumnSpan="5" PlaceholderText="输入歌名"
                          RequestedTheme="Dark" VerticalAlignment="Center"/>
-                <TextBlock Grid.Row="1" Grid.Column="0" Text="艺人" FontSize="12" Foreground="#AAFFFFFF"
+                <TextBlock x:Name="ArtistLabel" Grid.Row="1" Grid.Column="0" Text="艺人" FontSize="12" Foreground="#AAFFFFFF"
                            VerticalAlignment="Center" Margin="0,8,8,0"/>
-                <TextBox x:Name="ArtistBox" Grid.Row="1" Grid.Column="1" PlaceholderText="输入艺人（可选）"
+                <TextBox x:Name="ArtistBox" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="5" PlaceholderText="输入艺人（可选）"
                          RequestedTheme="Dark" VerticalAlignment="Center" Margin="0,8,0,0"/>
-                <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Orientation="Horizontal"
-                            HorizontalAlignment="Right" Margin="0,8,0,0">
-                    <ComboBox x:Name="SourceCombo" Width="130" RequestedTheme="Dark"
-                              SelectedIndex="0" VerticalAlignment="Center"
-                              AutomationProperties.Name="歌词来源">
-                        <ComboBoxItem Content="全部来源" Tag="auto"/>
-                        <ComboBoxItem Content="网易云" Tag="netease"/>
-                        <ComboBoxItem Content="QQ 音乐" Tag="qq"/>
-                    </ComboBox>
-                    <Button x:Name="SearchButton" Content="搜索" Width="90" Margin="8,0,0,0"
-                            Background="{StaticResource AccentBrush}" Foreground="White"
-                            BorderThickness="0" Click="Search_Click"/>
-                </StackPanel>
+                <ComboBox x:Name="SourceCombo" Grid.Row="2" Grid.Column="4" Width="130" RequestedTheme="Dark"
+                          SelectedIndex="0" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,8,0,0"
+                          AutomationProperties.Name="歌词来源">
+                    <ComboBoxItem Content="全部来源" Tag="auto"/>
+                    <ComboBoxItem Content="网易云" Tag="netease"/>
+                    <ComboBoxItem Content="QQ 音乐" Tag="qq"/>
+                </ComboBox>
+                <Button x:Name="SearchButton" Grid.Row="2" Grid.Column="5" Content="搜索" Width="90" Margin="8,8,0,0"
+                        Background="{StaticResource AccentBrush}" Foreground="White"
+                        BorderThickness="0" Click="Search_Click"/>
             </Grid>
         </Border>
 
-        <!-- 候选列表 + 预览：宽窗左右分栏，窄窗上下分栏 -->
+        <!-- 候选列表 + 预览：竖屏上下分栏，宽窗与横屏矮窗口左右分栏（位置由 ApplyLayout 设置） -->
         <Grid x:Name="ContentGrid" Grid.Row="2" Margin="16,8,16,8">
             <Grid.RowDefinitions>
-                <RowDefinition Height="*"/>
-                <RowDefinition Height="*"/>
+                <RowDefinition x:Name="ContentRow0" Height="*"/>
+                <RowDefinition x:Name="ContentRow1" Height="*"/>
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="300"/>
-                <ColumnDefinition Width="*"/>
+                <ColumnDefinition x:Name="ContentCol0" Width="*"/>
+                <ColumnDefinition x:Name="ContentCol1" Width="0"/>
             </Grid.ColumnDefinitions>
 
             <Border x:Name="CandidateBorder" Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2"
@@ -113,32 +92,41 @@
                           Padding="4" Background="Transparent">
                     <ListView.ItemTemplate>
                         <DataTemplate>
-                            <Grid Padding="10,6">
+                            <Grid Padding="8,4">
                                 <Grid.RowDefinitions>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <StackPanel Grid.Row="0" Orientation="Horizontal">
-                                    <Border Background="{StaticResource AccentBrush}"
+                                <Grid Grid.Row="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Grid.Column="0" Background="{StaticResource AccentBrush}"
                                             Padding="5,1" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding Source}" FontSize="10" Foreground="White"/>
                                     </Border>
-                                    <TextBlock Text="{Binding DisplayTitle}" FontSize="14" FontWeight="SemiBold"
-                                               Foreground="White" Margin="6,0,0,0" MaxWidth="220"
+                                    <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}" FontSize="14" FontWeight="SemiBold"
+                                               Foreground="White" Margin="6,0,0,0"
                                                TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                </StackPanel>
+                                </Grid>
                                 <TextBlock Grid.Row="1" Text="{Binding Artist}" FontSize="11"
-                                           Foreground="#AAFFFFFF" Margin="0,3,0,0"
+                                           Foreground="#AAFFFFFF" Margin="0,2,0,0"
                                            TextTrimming="CharacterEllipsis"/>
-                                <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,3,0,0">
-                                    <TextBlock Text="{Binding Album}" FontSize="10" Foreground="#88FFFFFF"
-                                               TextTrimming="CharacterEllipsis" MaxWidth="160"/>
-                                    <TextBlock Text="{Binding Format}" FontSize="10" Foreground="#88FFFFFF"
+                                <Grid Grid.Row="2" Margin="0,2,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{Binding Album}" FontSize="10" Foreground="#88FFFFFF"
+                                               TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Format}" FontSize="10" Foreground="#88FFFFFF"
                                                Margin="6,0,0,0"/>
-                                    <TextBlock Text="{Binding MatchLabel}" FontSize="10"
+                                    <TextBlock Grid.Column="2" Text="{Binding MatchLabel}" FontSize="10"
                                                Foreground="{StaticResource AccentBrush}" Margin="6,0,0,0"/>
-                                </StackPanel>
+                                </Grid>
                             </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>
@@ -159,7 +147,7 @@
         </Grid>
 
         <!-- 底部操作：自动换行，窄屏时两行排列，避免文字被截断 -->
-        <controls:WordWrapPanel Grid.Row="3" Margin="16,0,16,12">
+        <controls:WordWrapPanel x:Name="BottomActions" Grid.Row="3" Margin="16,0,16,12">
             <Button x:Name="ResetButton" Content="恢复默认歌词" Height="38" MinWidth="126" Margin="0,0,6,6"
                     Background="Transparent" Foreground="White" BorderThickness="1"
                     Click="Reset_Click" ToolTipService.ToolTip="清除已选歌词，改回内嵌或本地同名歌词"

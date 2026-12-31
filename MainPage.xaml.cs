@@ -13,7 +13,6 @@ using Windows.UI.Core;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Controls.Primitives;
-using Windows.UI.Xaml.Documents;
 using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Media.Animation;
@@ -82,7 +81,7 @@ namespace HyperMedia_Lite
             _viewModel.IsCompact = Window.Current.Bounds.Width < 641;
             ApplyNavRailLayout();
             ApplyMiniPlayerLayout();
-            ApplyNowPlayingControlsLayout();
+            ApplyNowPlayingLayout();
             ApplySortMenuVisibility();
 
             // Mobile：隐藏桌面专属功能入口。
@@ -110,7 +109,7 @@ namespace HyperMedia_Lite
             Loaded -= MainPage_Loaded;
             ApplyNavRailLayout();
             ApplyMiniPlayerLayout();
-            ApplyNowPlayingControlsLayout();
+            ApplyNowPlayingLayout();
             HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("MainPage_Loaded begin");
             await _viewModel.InitializeAsync();
             HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("MainPage initialized");
@@ -133,7 +132,7 @@ namespace HyperMedia_Lite
             ApplyNavRailLayout();
             // 设置页可能修改了迷你播放条的信息优先级。
             ApplyMiniPlayerLayout();
-            ApplyNowPlayingControlsLayout();
+            ApplyNowPlayingLayout();
             ApplySortMenuVisibility();
 
             // 从设置 / 编辑页返回时重新接管标题栏拖动区。
@@ -149,7 +148,7 @@ namespace HyperMedia_Lite
                 App.ReturnToPlayer = false;
                 PlayerOverlay.Visibility = Visibility.Visible;
                 UpdateVideoSurfaceMode(_viewModel.CurrentTrack);
-                UpdateNowPlayingArtScale();
+                ApplyNowPlayingLayout();
                 UpdateTitleBarAppearance();
             }
 
@@ -854,7 +853,7 @@ namespace HyperMedia_Lite
 
             UpdateVideoSurfaceMode(item);
             PlayerOverlay.Visibility = Visibility.Visible;
-            UpdateNowPlayingArtScale();
+            ApplyNowPlayingLayout();
             UpdateDisplayRequest();
             ApplyVideoStretch();
             UpdateTitleBarAppearance();
@@ -1095,6 +1094,13 @@ namespace HyperMedia_Lite
             {
                 ApplySortMenuVisibility();
             }
+            if (e.PropertyName == nameof(MainViewModel.Lyrics)
+                || e.PropertyName == nameof(MainViewModel.HasLyrics))
+            {
+                // 切换歌曲 / 重新加载歌词后，只有当前可见的歌词列表需要重新挂数据源。
+                SyncActiveLyricListSource();
+                UpdateLyricHighlight();
+            }
             if (e.PropertyName == "CurrentLyricText")
             {
                 UpdateLyricHighlight();
@@ -1172,28 +1178,177 @@ namespace HyperMedia_Lite
             _viewModel.IsCompact = Window.Current.Bounds.Width < 641;
             ApplyNavRailLayout();
             ApplyMiniPlayerLayout();
-            ApplyNowPlayingControlsLayout();
-            UpdateNowPlayingArtScale();
-            UpdateLyricHighlight();
+            ApplyNowPlayingLayout();
+        }
+
+        private const double CompactTopBarHeight = 44;
+        private const double CompactBottomBarHeight = 92;
+        private const double CompactAudioTopMargin = 48;
+        private const double CompactAudioBottomMargin = 96;
+        private bool _isCompactLandscape;
+
+        /// <summary>
+        /// 手机横屏 / 矮窗口判定：宽大于高且高度不足 520 DIP。此时竖屏的「小封面头部 + 歌词」
+        /// 与宽屏的「大封面 + 歌词」都会把歌词压到只剩一两行，需要切到专用的紧凑横屏布局。
+        /// </summary>
+        private static bool IsCompactLandscapeSize(double width, double height) =>
+            width > height && height < 520;
+
+        private double GetPlayerOverlayHeight()
+        {
+            double titleHeight = 0;
+            try
+            {
+                if (TitleBarRow != null && TitleBarRow.Height.IsAbsolute)
+                {
+                    titleHeight = TitleBarRow.Height.Value;
+                }
+            }
+            catch { }
+            return Math.Max(0, Window.Current.Bounds.Height - titleHeight);
         }
 
         /// <summary>
-        /// 正在播放页底部控制行：宽屏时左右等分剩余空间，让传输按钮保持居中；
-        /// 窄屏 / 中等宽度下右侧控制组（播放顺序、音量、倍速、全屏或更多）可能比星号列更宽，
-        /// 此时右列改为 Auto 由内容决定宽度，剩余空间全部留给左侧占位，避免压住「下一首」。
+        /// 正在播放页底部控制行：传输按钮在 XAML 中独立水平居中，这里只决定右侧控制组
+        /// 哪些按钮直接显示、哪些收进「更多」浮出菜单，保证任何宽度下都不会与传输按钮重叠。
         /// </summary>
         private void ApplyNowPlayingControlsLayout()
         {
             try
             {
                 double windowWidth = Window.Current.Bounds.Width;
-                bool centered = windowWidth >= 900;
-                NowPlayingLeftColumn.Width = new GridLength(1, GridUnitType.Star);
-                NowPlayingRightColumn.Width = centered
-                    ? new GridLength(1, GridUnitType.Star)
-                    : GridLength.Auto;
+                bool inlineRate = windowWidth >= 780;
+                bool inlineVolume = windowWidth >= 420;
+                bool inlineFullscreen = !UwpCompat.IsMobile && inlineRate;
+                bool showMore = !inlineRate;
+
+                NowPlayingRateButton.Visibility = inlineRate ? Visibility.Visible : Visibility.Collapsed;
+                NowPlayingVolumeButton.Visibility = inlineVolume ? Visibility.Visible : Visibility.Collapsed;
+                NowPlayingFullscreenButton.Visibility = inlineFullscreen ? Visibility.Visible : Visibility.Collapsed;
+                NowPlayingMoreButton.Visibility = showMore ? Visibility.Visible : Visibility.Collapsed;
+                if (MoreFullscreenButton != null)
+                {
+                    MoreFullscreenButton.Visibility = UwpCompat.IsMobile ? Visibility.Collapsed : Visibility.Visible;
+                }
             }
             catch { }
+        }
+
+        /// <summary>
+        /// 正在播放浮层的统一响应式布局：
+        /// 竖屏窄窗保持「小封面头部 + 歌词」，宽屏保持「大封面 + 歌词」，
+        /// 手机横屏 / 矮窗口切到「左侧紧凑封面信息 + 右侧整高歌词」，并同步压缩顶栏、底栏、
+        /// 队列面板与字幕边距，保证歌词、队列、选词与视频控制都有足够可用空间。
+        /// </summary>
+        private void ApplyNowPlayingLayout()
+        {
+            try
+            {
+                double windowWidth = Window.Current.Bounds.Width;
+                double windowHeight = Window.Current.Bounds.Height;
+                bool compactLandscape = IsCompactLandscapeSize(windowWidth, windowHeight);
+                _isCompactLandscape = compactLandscape;
+                double overlayHeight = GetPlayerOverlayHeight();
+
+                ApplyNowPlayingControlsLayout();
+
+                if (compactLandscape)
+                {
+                    VideoTopBar.Height = CompactTopBarHeight;
+                    VideoBottomBar.Padding = new Thickness(12, 4, 12, 6);
+                    ProgressRow.Margin = new Thickness(0, 6, 0, 0);
+                    SubtitleLayer.Margin = new Thickness(0, 0, 0, CompactBottomBarHeight + 4);
+                    AudioPanel.Margin = new Thickness(12, CompactAudioTopMargin, 12, CompactAudioBottomMargin);
+                    // 横屏高度非常有限：队列面板改为接近整高的右侧浮层，
+                    // 不再夹在顶栏与底栏之间导致列表只剩一行。
+                    QueuePanel.Margin = new Thickness(0, 8, 8, 8);
+                    QueuePanel.Width = windowWidth < 420 ? 280 : 340;
+                    QueueHeaderRow.Height = new GridLength(42);
+
+                    SetActiveLyricLayout(LandscapeLyricLayout);
+
+                    double available = Math.Max(72, overlayHeight - CompactAudioTopMargin - CompactAudioBottomMargin);
+                    double cover = Math.Max(64, Math.Min(120, available - 56));
+                    LandscapeCover.Width = cover;
+                    LandscapeCover.Height = cover;
+                    // 左侧信息列宽度跟随封面收缩，歌名 / 副标题按封面宽度截断，避免长标题挤占歌词区。
+                    LandscapeArtPanel.Width = cover;
+                    LandscapeArtPanel.Visibility = windowWidth >= 460 && available >= 108
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
+                }
+                else
+                {
+                    bool tiny = windowWidth < 420;
+                    bool narrow = windowWidth < 641;
+                    VideoTopBar.Height = 64;
+                    VideoBottomBar.Padding = narrow
+                        ? new Thickness(12, 10, 12, 10)
+                        : new Thickness(24, 16, 24, 16);
+                    ProgressRow.Margin = new Thickness(0, 10, 0, 0);
+                    SubtitleLayer.Margin = new Thickness(0, 0, 0, 150);
+                    AudioPanel.Margin = tiny
+                        ? new Thickness(12, 64, 12, 140)
+                        : narrow
+                            ? new Thickness(16, 64, 16, 140)
+                            : new Thickness(16, 72, 16, 150);
+                    QueuePanel.Margin = new Thickness(0, 64, 0, 118);
+                    QueuePanel.Width = tiny ? 280 : 340;
+                    QueueHeaderRow.Height = new GridLength(48);
+
+                    SetActiveLyricLayout(narrow ? NarrowLyricLayout : WideLyricLayout);
+                    UpdateNowPlayingArtScale();
+                }
+
+                SyncActiveLyricListSource();
+                UpdateLyricHighlight();
+            }
+            catch { }
+        }
+
+        private void SetActiveLyricLayout(FrameworkElement active)
+        {
+            if (WideLyricLayout != null)
+            {
+                WideLyricLayout.Visibility = ReferenceEquals(active, WideLyricLayout)
+                    ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (NarrowLyricLayout != null)
+            {
+                NarrowLyricLayout.Visibility = ReferenceEquals(active, NarrowLyricLayout)
+                    ? Visibility.Visible : Visibility.Collapsed;
+            }
+            if (LandscapeLyricLayout != null)
+            {
+                LandscapeLyricLayout.Visibility = ReferenceEquals(active, LandscapeLyricLayout)
+                    ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        /// <summary>
+        /// 三个歌词布局共用同一份歌词数据，但只有当前可见的列表挂 ItemsSource：
+        /// 隐藏列表不生成容器，避免旋转 / 缩放时同时创建多份歌词项，也避免复用旧容器造成高度错乱。
+        /// </summary>
+        private void SyncActiveLyricListSource()
+        {
+            try
+            {
+                var active = ActiveLyricList;
+                var lyrics = _viewModel.Lyrics;
+                SyncLyricListSource(WideLyricList, ReferenceEquals(WideLyricList, active) ? lyrics : null);
+                SyncLyricListSource(NarrowLyricList, ReferenceEquals(NarrowLyricList, active) ? lyrics : null);
+                SyncLyricListSource(LandscapeLyricList, ReferenceEquals(LandscapeLyricList, active) ? lyrics : null);
+            }
+            catch { }
+        }
+
+        private static void SyncLyricListSource(ListView list, object source)
+        {
+            if (list == null) return;
+            if (!ReferenceEquals(list.ItemsSource, source))
+            {
+                list.ItemsSource = source;
+            }
         }
 
         /// <summary>
@@ -1269,26 +1424,21 @@ namespace HyperMedia_Lite
 
             try
             {
-                double windowHeight = Window.Current.Bounds.Height;
-                // AudioPanel 可用高度 = 窗口 - 标题栏(32) - 上边距(72) - 底部控制区(150)，再留 24px 呼吸空间。
-                double available = windowHeight - 32 - 72 - 150 - 24;
+                // AudioPanel 可用高度 = 播放层高度 - 上边距(72) - 底部控制区(150)，再留 24px 呼吸空间。
+                double available = GetPlayerOverlayHeight() - 72 - 150 - 24;
                 NowPlayingArtViewbox.MaxHeight = Math.Max(200, available);
             }
             catch { }
         }
 
-        private ListView ActiveLyricList =>
-            Window.Current.Bounds.Width < 641 ? NarrowLyricList : WideLyricList;
-
-        private TextBlock GetLyricTextBlock(ListView list, int index)
+        private ListView ActiveLyricList
         {
-            try
+            get
             {
-                if (list == null || index < 0 || index >= list.Items.Count) return null;
-                var container = list.ContainerFromIndex(index) as ListViewItem;
-                return container?.FindName("LyricText") as TextBlock;
+                if (WideLyricList == null) return null;
+                if (_isCompactLandscape) return LandscapeLyricList;
+                return Window.Current.Bounds.Width < 641 ? NarrowLyricList : WideLyricList;
             }
-            catch { return null; }
         }
 
         private static ScrollViewer FindScrollViewer(DependencyObject root)
@@ -1314,7 +1464,7 @@ namespace HyperMedia_Lite
                 var container = list.ContainerFromIndex(index) as ListViewItem;
                 if (container == null)
                 {
-                    // 虚拟化时容器可能还没生成：先滚过去并强制布局，再取容器。
+                    // 列表刚切换布局 / 刚绑定数据时容器可能还没生成：先滚过去并强制布局，再取容器。
                     list.ScrollIntoView(item, ScrollIntoViewAlignment.Default);
                     list.UpdateLayout();
                     container = list.ContainerFromIndex(index) as ListViewItem;
@@ -1351,87 +1501,6 @@ namespace HyperMedia_Lite
                     ScrollToIndexCentered(list, index);
                 }
 
-            }
-            catch { }
-        }
-
-        private void AnimateFontSize(TextBlock target, double from, double to)
-        {
-            try
-            {
-                var animation = new DoubleAnimation
-                {
-                    From = from,
-                    To = to,
-                    Duration = TimeSpan.FromMilliseconds(220)
-                };
-                Storyboard.SetTarget(animation, target);
-                Storyboard.SetTargetProperty(animation, "FontSize");
-                var storyboard = new Storyboard();
-                storyboard.Children.Add(animation);
-                storyboard.Begin();
-            }
-            catch
-            {
-                target.FontSize = to;
-            }
-        }
-
-        private int _wordStyledLine = -1;
-        private TextBlock _wordStyledTarget;
-
-        private void UpdateWordHighlight()
-        {
-            try
-            {
-                int index = _viewModel.LyricIndex;
-                var words = _viewModel.LyricWords;
-                var target = GetLyricTextBlock(ActiveLyricList, index);
-                if (target == null) return;
-
-                // 不修改 TextBlock.Text（会破坏 Text 绑定），只操作 Inlines。
-                if (_wordStyledTarget != null && !ReferenceEquals(_wordStyledTarget, target))
-                {
-                    _wordStyledTarget = null;
-                    _wordStyledLine = -1;
-                }
-
-                if (index < 0 || words == null || words.Count == 0 ||
-                    PlayerOverlay.Visibility != Visibility.Visible)
-                {
-                    _wordStyledLine = -1;
-                    _wordStyledTarget = null;
-                    return;
-                }
-
-                if (_wordStyledLine != index || target.Inlines.Count == 0)
-                {
-                    target.Inlines.Clear();
-                    foreach (var word in words)
-                        target.Inlines.Add(new Run { Text = word.Text });
-                    _wordStyledLine = index;
-                    _wordStyledTarget = target;
-                }
-
-                double position = _viewModel.PlaybackPosition;
-                double lineStart = _viewModel.CurrentLyricStartTime;
-
-                // 只有到达该行开始时间才开始逐字高亮。
-                if (position < lineStart)
-                {
-                    return;
-                }
-
-                // 兼容两种字级时间：绝对时间（KRC/QRC）与相对行首的偏移。
-                bool relative = words.Count > 0 && words[0].StartSeconds < lineStart - 0.01;
-                Brush sung = new SolidColorBrush(Windows.UI.Colors.White);
-                Brush pending = new SolidColorBrush(Windows.UI.Color.FromArgb(0x73, 0xFF, 0xFF, 0xFF));
-                for (int i = 0; i < words.Count && i < target.Inlines.Count; i++)
-                {
-                    double wordStart = relative ? lineStart + words[i].StartSeconds : words[i].StartSeconds;
-                    if (target.Inlines[i] is Run run)
-                        run.Foreground = position + 0.05 >= wordStart ? sung : pending;
-                }
             }
             catch { }
         }

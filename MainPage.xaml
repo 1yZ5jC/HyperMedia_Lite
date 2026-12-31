@@ -187,6 +187,18 @@
             <Setter Property="Background" Value="Transparent"/>
         </Style>
 
+        <!-- 歌词行容器：内容必须撑满列表宽度，避免换行文本按「期望宽度」收缩后再次换行、
+             高度滞后而压到下一行歌词；同时去掉默认最小高度与内边距 -->
+        <Style x:Key="LyricItemStyle" TargetType="ListViewItem">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="MinWidth" Value="0"/>
+            <Setter Property="MinHeight" Value="0"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Background" Value="Transparent"/>
+        </Style>
+
         <!-- 深色浮层上的图标按钮：悬停不再变黑，而是浅色半透明反馈 -->
         <Style x:Key="OverlayIconButtonStyle" TargetType="Button">
             <Setter Property="Width" Value="34"/>
@@ -382,9 +394,8 @@
                         <Setter Target="HeaderPanel.Padding" Value="8,12,8,0"/>
                         <Setter Target="PageTitleText.FontSize" Value="20"/>
                         <Setter Target="HomeScrollViewer.Padding" Value="12,16"/>
-                        <Setter Target="AudioPanel.Margin" Value="12,64,12,140"/>
-                        <Setter Target="WideLyricLayout.Visibility" Value="Collapsed"/>
-                        <Setter Target="NarrowLyricLayout.Visibility" Value="Visible"/>
+                        <!-- AudioPanel.Margin / 歌词布局切换 / VideoBottomBar.Padding / 队列面板尺寸
+                             统一由 ApplyNowPlayingLayout 按窗口尺寸与横竖屏计算，避免与横屏紧凑布局冲突 -->
                         <Setter Target="SortComboBox.Visibility" Value="Collapsed"/>
                         <Setter Target="ShuffleAllText.Visibility" Value="Collapsed"/>
                         <Setter Target="RefreshButton.Visibility" Value="Collapsed"/>
@@ -408,9 +419,6 @@
                         <Setter Target="NextButton.Width" Value="32"/>
                         <Setter Target="NextButton.Height" Value="32"/>
                         <Setter Target="NextButton.Margin" Value="2,0,0,0"/>
-                        <Setter Target="NowPlayingRateButton.Visibility" Value="Collapsed"/>
-                        <Setter Target="NowPlayingMoreButton.Visibility" Value="Visible"/>
-                        <Setter Target="VideoBottomBar.Padding" Value="12,10,12,10"/>
                         <Setter Target="NowPlayingPlayButton.Margin" Value="10,0,0,0"/>
                         <Setter Target="NowPlayingNextButton.Margin" Value="10,0,0,0"/>
                         <Setter Target="AlbumGrid.Padding" Value="4,6,4,12"/>
@@ -432,7 +440,6 @@
                         <Setter Target="ZoomValueText.Visibility" Value="Collapsed"/>
                         <Setter Target="HeaderOverflowButton.Visibility" Value="Visible"/>
                         <Setter Target="PhotoOverflowButton.Visibility" Value="Visible"/>
-                        <Setter Target="QueuePanel.Width" Value="280"/>
                     </VisualState.Setters>
                 </VisualState>
                 <!-- 窄 (420–640)：缩小控件；曲名 / 音量优先级由设置与 ApplyMiniPlayerLayout 决定 -->
@@ -444,9 +451,6 @@
                         <Setter Target="HeaderPanel.Padding" Value="12,16,12,0"/>
                         <Setter Target="PageTitleText.FontSize" Value="22"/>
                         <Setter Target="HomeScrollViewer.Padding" Value="16,20"/>
-                        <Setter Target="AudioPanel.Margin" Value="16,64,16,140"/>
-                        <Setter Target="WideLyricLayout.Visibility" Value="Collapsed"/>
-                        <Setter Target="NarrowLyricLayout.Visibility" Value="Visible"/>
                         <Setter Target="SortComboBox.Visibility" Value="Collapsed"/>
                         <Setter Target="ShuffleAllText.Visibility" Value="Collapsed"/>
                         <Setter Target="RefreshButton.Visibility" Value="Collapsed"/>
@@ -467,9 +471,6 @@
                         <Setter Target="PrevButton.Margin" Value="6,0,0,0"/>
                         <Setter Target="PlayButton.Margin" Value="6,0,0,0"/>
                         <Setter Target="NextButton.Margin" Value="6,0,0,0"/>
-                        <Setter Target="NowPlayingRateButton.Visibility" Value="Collapsed"/>
-                        <Setter Target="NowPlayingMoreButton.Visibility" Value="Visible"/>
-                        <Setter Target="VideoBottomBar.Padding" Value="12,10,12,10"/>
                         <Setter Target="NowPlayingPlayButton.Margin" Value="10,0,0,0"/>
                         <Setter Target="NowPlayingNextButton.Margin" Value="10,0,0,0"/>
                         <Setter Target="AlbumGrid.Padding" Value="8,8,8,16"/>
@@ -510,10 +511,6 @@
                         <Setter Target="HeaderOverflowButton.Visibility" Value="Collapsed"/>
                         <Setter Target="PhotoOverflowButton.Visibility" Value="Collapsed"/>
                         <Setter Target="ModeButton.Width" Value="96"/>
-                        <Setter Target="NowPlayingRateButton.Visibility" Value="Visible"/>
-                        <Setter Target="NowPlayingMoreButton.Visibility" Value="Collapsed"/>
-                        <Setter Target="WideLyricLayout.Visibility" Value="Visible"/>
-                        <Setter Target="NarrowLyricLayout.Visibility" Value="Collapsed"/>
                         <Setter Target="PhotoTitle.MaxWidth" Value="260"/>
                         <Setter Target="PhotoRotateBackButton.Visibility" Value="Visible"/>
                         <Setter Target="PhotoRotateButton.Visibility" Value="Visible"/>
@@ -530,10 +527,6 @@
                         <Setter Target="HeaderOverflowButton.Visibility" Value="Collapsed"/>
                         <Setter Target="PhotoOverflowButton.Visibility" Value="Collapsed"/>
                         <Setter Target="ModeButton.Width" Value="96"/>
-                        <Setter Target="NowPlayingRateButton.Visibility" Value="Visible"/>
-                        <Setter Target="NowPlayingMoreButton.Visibility" Value="Collapsed"/>
-                        <Setter Target="WideLyricLayout.Visibility" Value="Visible"/>
-                        <Setter Target="NarrowLyricLayout.Visibility" Value="Collapsed"/>
                         <Setter Target="PhotoTitle.MaxWidth" Value="260"/>
                         <Setter Target="PhotoRotateBackButton.Visibility" Value="Visible"/>
                         <Setter Target="PhotoRotateButton.Visibility" Value="Visible"/>
@@ -1464,15 +1457,23 @@
                     </Viewbox>
                     <Grid Grid.Column="2" MaxWidth="600" MinWidth="0"
                           HorizontalAlignment="Stretch" VerticalAlignment="Center">
-                        <ListView x:Name="WideLyricList" ItemsSource="{Binding Lyrics}"
+                        <!-- ItemsSource 由 MainPage 只挂到当前可见的歌词列表上；用普通 StackPanel 关闭容器复用，
+                             配合 LyricItemStyle 的 Stretch 约束，确保换行后的高度始终参与正常测量，不会压到下一行 -->
+                        <ListView x:Name="WideLyricList"
                                   SelectionMode="None" IsItemClickEnabled="True"
                                   ItemClick="LyricLine_ItemClick"
+                                  ItemContainerStyle="{StaticResource LyricItemStyle}"
                                   ScrollViewer.HorizontalScrollMode="Disabled"
                                   ScrollViewer.VerticalScrollBarVisibility="Hidden"
                                   Background="Transparent" MaxHeight="440">
+                            <ListView.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel/>
+                                </ItemsPanelTemplate>
+                            </ListView.ItemsPanel>
                             <ListView.ItemTemplate>
                                 <DataTemplate>
-                                    <Grid Margin="0,10" HorizontalAlignment="Center">
+                                    <Grid Margin="0,10" HorizontalAlignment="Stretch">
                                         <TextBlock x:Name="LyricText" Text="{Binding Text}"
                                                    FontSize="{Binding IsCurrent, Converter={StaticResource BoolToFontSizeConverter}, ConverterParameter=40|22}"
                                                    FontWeight="{Binding IsCurrent, Converter={StaticResource BoolToFontWeightConverter}}"
@@ -1481,10 +1482,10 @@
                                                    Visibility="{Binding Words, Converter={StaticResource NullToVisibilityConverter}, ConverterParameter=Invert}"/>
                                         <ItemsControl ItemsSource="{Binding Words}"
                                                       Visibility="{Binding Words, Converter={StaticResource NullToVisibilityConverter}}"
-                                                      HorizontalAlignment="Center">
+                                                      HorizontalAlignment="Stretch">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>
-                                                    <controls:WordWrapPanel/>
+                                                    <controls:WordWrapPanel CenterRows="True"/>
                                                 </ItemsPanelTemplate>
                                             </ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate>
@@ -1535,15 +1536,21 @@
                         </StackPanel>
                     </StackPanel>
                     <Grid Grid.Row="1" Margin="16,8,16,0">
-                        <ListView x:Name="NarrowLyricList" ItemsSource="{Binding Lyrics}"
+                        <ListView x:Name="NarrowLyricList"
                                   SelectionMode="None" IsItemClickEnabled="True"
                                   ItemClick="LyricLine_ItemClick"
+                                  ItemContainerStyle="{StaticResource LyricItemStyle}"
                                   ScrollViewer.HorizontalScrollMode="Disabled"
                                   ScrollViewer.VerticalScrollBarVisibility="Hidden"
                                   Background="Transparent">
+                            <ListView.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel/>
+                                </ItemsPanelTemplate>
+                            </ListView.ItemsPanel>
                             <ListView.ItemTemplate>
                                 <DataTemplate>
-                                    <Grid Margin="0,8">
+                                    <Grid Margin="0,8" HorizontalAlignment="Stretch">
                                         <TextBlock x:Name="LyricText" Text="{Binding Text}"
                                                    FontSize="{Binding IsCurrent, Converter={StaticResource BoolToFontSizeConverter}, ConverterParameter=28|18}"
                                                    FontWeight="{Binding IsCurrent, Converter={StaticResource BoolToFontWeightConverter}}"
@@ -1552,7 +1559,7 @@
                                                    Visibility="{Binding Words, Converter={StaticResource NullToVisibilityConverter}, ConverterParameter=Invert}"/>
                                         <ItemsControl ItemsSource="{Binding Words}"
                                                       Visibility="{Binding Words, Converter={StaticResource NullToVisibilityConverter}}"
-                                                      HorizontalAlignment="Left">
+                                                      HorizontalAlignment="Stretch">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>
                                                     <controls:WordWrapPanel/>
@@ -1574,6 +1581,84 @@
                         </ListView>
                         <TextBlock Text="暂无歌词" FontSize="14" Foreground="#88FFFFFF"
                                    HorizontalAlignment="Left" VerticalAlignment="Center"
+                                   Visibility="{Binding HasLyrics, ConverterParameter=Invert, Converter={StaticResource BoolToVisibility}}"/>
+                    </Grid>
+                </Grid>
+
+                <!-- 手机横屏 / 矮窗口：左侧紧凑封面信息，右侧整高歌词列表；由 ApplyNowPlayingLayout 切换显示 -->
+                <Grid x:Name="LandscapeLyricLayout" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel x:Name="LandscapeArtPanel" Grid.Column="0" VerticalAlignment="Center"
+                                MaxWidth="148" Margin="0,0,16,0">
+                        <Border x:Name="LandscapeCover" Width="120" Height="120"
+                                Background="{Binding TrackFallbackBrush}" HorizontalAlignment="Center">
+                            <Grid>
+                                <FontIcon Glyph="&#xE93C;" FontFamily="Segoe MDL2 Assets" FontSize="32" Foreground="#59FFFFFF"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding ShowAlbumPlaceholder, Converter={StaticResource BoolToVisibility}}"/>
+                                <TextBlock Text="{Binding TrackInitial}" FontSize="36" Foreground="#59FFFFFF"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Visibility="{Binding ShowTrackInitial, Converter={StaticResource BoolToVisibility}}"/>
+                                <Image Source="{Binding TrackThumbnail}" Stretch="UniformToFill"
+                                       Visibility="{Binding HasTrackThumbnail, Converter={StaticResource BoolToVisibility}}"/>
+                            </Grid>
+                        </Border>
+                        <TextBlock Text="{Binding TrackTitle}" FontSize="14" FontWeight="SemiBold"
+                                   Foreground="White" HorizontalAlignment="Center" TextAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="140" Margin="0,8,0,0"/>
+                        <TextBlock Text="{Binding TrackSubtitle}" FontSize="11" Foreground="#CCFFFFFF"
+                                   HorizontalAlignment="Center" TextAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="140" Margin="0,2,0,0"/>
+                    </StackPanel>
+                    <Grid Grid.Column="1">
+                        <ListView x:Name="LandscapeLyricList"
+                                  SelectionMode="None" IsItemClickEnabled="True"
+                                  ItemClick="LyricLine_ItemClick"
+                                  ItemContainerStyle="{StaticResource LyricItemStyle}"
+                                  ScrollViewer.HorizontalScrollMode="Disabled"
+                                  ScrollViewer.VerticalScrollBarVisibility="Hidden"
+                                  Background="Transparent">
+                            <ListView.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel/>
+                                </ItemsPanelTemplate>
+                            </ListView.ItemsPanel>
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,4" HorizontalAlignment="Stretch">
+                                        <TextBlock x:Name="LyricText" Text="{Binding Text}"
+                                                   FontSize="{Binding IsCurrent, Converter={StaticResource BoolToFontSizeConverter}, ConverterParameter=30|18}"
+                                                   FontWeight="{Binding IsCurrent, Converter={StaticResource BoolToFontWeightConverter}}"
+                                                   Foreground="{Binding IsCurrent, Converter={StaticResource BoolToLyricBrushConverter}}"
+                                                   TextAlignment="Center" TextWrapping="Wrap"
+                                                   Visibility="{Binding Words, Converter={StaticResource NullToVisibilityConverter}, ConverterParameter=Invert}"/>
+                                        <ItemsControl ItemsSource="{Binding Words}"
+                                                      Visibility="{Binding Words, Converter={StaticResource NullToVisibilityConverter}}"
+                                                      HorizontalAlignment="Stretch">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <controls:WordWrapPanel CenterRows="True"/>
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding Text}"
+                                                               FontSize="{Binding IsLineCurrent, Converter={StaticResource BoolToFontSizeConverter}, ConverterParameter=30|18}"
+                                                               FontWeight="{Binding IsLineCurrent, Converter={StaticResource BoolToFontWeightConverter}}"
+                                                               Foreground="{Binding IsSung, Converter={StaticResource BoolToLyricBrushConverter}}"
+                                                               TextWrapping="Wrap"/>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                        <TextBlock Text="暂无歌词" FontSize="14" Foreground="#88FFFFFF"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Visibility="{Binding HasLyrics, ConverterParameter=Invert, Converter={StaticResource BoolToVisibility}}"/>
                     </Grid>
                 </Grid>
@@ -1655,16 +1740,11 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- 播放控制行：左侧留白 / 中间传输按钮 / 右侧音量、倍速、全屏 -->
-                <!-- 列宽由 ApplyNowPlayingControlsLayout 按窗口宽度设置：宽屏左右等分居中传输按钮，
-                     窄屏右列按内容自适应，避免右侧控制组向左溢出压住“下一首” -->
-                <Grid Grid.Row="0">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition x:Name="NowPlayingLeftColumn" Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                        <ColumnDefinition x:Name="NowPlayingRightColumn" Width="*"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                <!-- 播放控制行：传输按钮始终在整行水平居中，右侧控制组独立靠右叠放；
+                     空间不足时由 ApplyNowPlayingControlsLayout 把音量 / 倍速 / 全屏收进「更多」，
+                     不再用星号列占位，横屏和窄屏都不会把上一首 / 暂停 / 下一首挤偏 -->
+                <Grid x:Name="NowPlayingControlRow" Grid.Row="0">
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <Button Style="{StaticResource PlaybackIconButtonStyle}"
                                 Command="{Binding PreviousCommand}" AutomationProperties.Name="上一首">
                             <FontIcon Glyph="&#xE892;" FontFamily="Segoe MDL2 Assets" FontSize="20"/>
@@ -1682,7 +1762,7 @@
                             <FontIcon Glyph="&#xE893;" FontFamily="Segoe MDL2 Assets" FontSize="20"/>
                         </Button>
                     </StackPanel>
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right"
+                    <StackPanel x:Name="NowPlayingRightControls" Orientation="Horizontal" HorizontalAlignment="Right"
                                 VerticalAlignment="Center">
                         <Button x:Name="NowPlayingModeButton" Width="90" Height="34" Padding="0" Margin="0,0,12,0"
                                 Style="{StaticResource PlayerModeButtonStyle}"
@@ -1763,9 +1843,20 @@
                                                     Command="{Binding SetPlayModeCommand}" CommandParameter="PlayOnce"/>
                                         </controls:WordWrapPanel>
 
-                                        <TextBlock Text="播放速度" FontSize="12" Foreground="#CCFFFFFF" Margin="0,14,0,6"/>
-                                        <Button Content="{Binding RateText}" Padding="12,4" Margin="0,0,0,6"
+                                        <TextBlock Text="播放速度" FontSize="12" Foreground="#CCFFFFFF" Margin="0,10,0,4"/>
+                                        <Button Content="{Binding RateText}" Padding="12,4" Margin="0,0,0,4"
                                                 Command="{Binding CycleRateCommand}"/>
+
+                                        <TextBlock Text="音量" FontSize="12" Foreground="#CCFFFFFF" Margin="0,4,0,0"/>
+                                        <Slider IsThumbToolTipEnabled="False" RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}"
+                                                Minimum="0" Maximum="100" Margin="0,0,0,2"
+                                                Value="{Binding Volume, Mode=TwoWay}"
+                                                Foreground="{StaticResource OverlaySliderFillBrush}"
+                                                Background="{StaticResource OverlaySliderTrackBrush}"
+                                                AutomationProperties.Name="音量"/>
+
+                                        <Button x:Name="MoreFullscreenButton" Content="进入 / 退出全屏" HorizontalAlignment="Stretch"
+                                                Padding="10,4" Margin="0,4,0,0" Click="Fullscreen_Click"/>
                                     </StackPanel>
                                 </Flyout>
                             </Button.Flyout>
@@ -1773,7 +1864,7 @@
                     </StackPanel>
                 </Grid>
 
-                <Grid Grid.Row="1" Margin="0,10,0,0">
+                <Grid x:Name="ProgressRow" Grid.Row="1" Margin="0,10,0,0">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
@@ -1801,7 +1892,7 @@
                   Background="#FF1E1E1E" BorderBrush="#33FFFFFF" BorderThickness="1"
                   Visibility="{Binding IsQueuePanelOpen, Converter={StaticResource BoolToVisibility}}">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="48"/>
+                    <RowDefinition x:Name="QueueHeaderRow" Height="48"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
