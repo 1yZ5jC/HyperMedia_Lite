@@ -40,6 +40,7 @@ namespace HyperMedia_Lite
             AutoStatsSwitch.IsOn = _viewModel.AutoStatsEnabled;
             ExpandRecentSwitch.IsOn = PlaybackSettings.ExpandRecent;
             ExpandLibrarySwitch.IsOn = PlaybackSettings.ExpandLibrary;
+            CompactCardSwitch.IsOn = LibraryCardSettings.CompactEnabled;
 
             CompatibilityText.Text = UwpCompat.HasModernPlayback
                 ? "当前系统支持应用内视频播放（MediaPlayerElement / 播放会话）。"
@@ -190,6 +191,13 @@ namespace HyperMedia_Lite
                 HomeThumbnailSettings.Fit = fit;
                 DebugLog.Write("UI", $"home thumbnail fit -> {fit}");
             }
+        }
+
+        private void CompactCardSwitch_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (LibraryCardSettings.CompactEnabled == CompactCardSwitch.IsOn) return;
+            LibraryCardSettings.CompactEnabled = CompactCardSwitch.IsOn;
+            DebugLog.Write("UI", $"compact card mode -> {CompactCardSwitch.IsOn}");
         }
 
         private void MiniPlayerCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)

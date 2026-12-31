@@ -251,6 +251,14 @@
                         <TextBlock Text="「裁剪填满」按容器形状裁掉图片超出部分；「保留原始比例」把整张图等比缩小放进容器，不裁剪，空出的区域与卡片底色一致。"
                                    FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
+
+                        <ToggleSwitch x:Name="CompactCardSwitch" Header="紧凑卡片模式"
+                                      Margin="0,18,0,0"
+                                      OffContent="关闭" OnContent="开启"
+                                      Toggled="CompactCardSwitch_Toggled"/>
+                        <TextBlock Text="开启后适当缩小专辑、歌手、播放列表以及视频 / 图片 / 收藏 / 队列 / 最近添加页面的卡片宽度，在同一窗口宽度下比标准模式多显示一列卡片（例如手机竖屏 2 列、横屏 3 列）。主页卡片、歌曲列表与正在播放页不受影响。"
+                                   FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
                     </StackPanel>
                 </Border>
 

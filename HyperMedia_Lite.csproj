@@ -192,6 +192,7 @@
     <Compile Include="Services\AnimationSettings.cs" />
     <Compile Include="Services\HomeCacheService.cs" />
     <Compile Include="Services\HomeThumbnailSettings.cs" />
+    <Compile Include="Services\LibraryCardSettings.cs" />
     <Compile Include="Services\MiniPlayerSettings.cs" />
     <Compile Include="Services\NavRailSettings.cs" />
     <Compile Include="Services\PlaybackSettings.cs" />

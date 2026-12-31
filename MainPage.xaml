@@ -826,14 +826,22 @@
                           SelectionMode="None" IsItemClickEnabled="True"
                           ItemClick="AlbumGrid_ItemClick"
                           Visibility="{Binding IsAlbumsVisible, Converter={StaticResource BoolToVisibility}}">
+                    <GridView.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <ItemsWrapGrid Orientation="Horizontal"
+                                           ItemWidth="{Binding Source={StaticResource LibraryCardSettings}, Path=AlbumItemWidth, Mode=OneWay}"/>
+                        </ItemsPanelTemplate>
+                    </GridView.ItemsPanel>
                     <GridView.ItemTemplate>
                         <DataTemplate x:DataType="models:AlbumCard">
-                            <Grid Width="200" Margin="6">
+                            <Grid Width="{Binding Source={StaticResource LibraryCardSettings}, Path=AlbumCardWidth, Mode=OneWay}" Margin="6">
                                 <Grid.RowDefinitions>
-                                    <RowDefinition Height="200"/>
+                                    <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <Border Grid.Row="0" Background="{x:Bind FallbackBrush, Mode=OneWay}">
+                                <Border Grid.Row="0"
+                                        Height="{Binding Source={StaticResource LibraryCardSettings}, Path=AlbumCardWidth, Mode=OneWay}"
+                                        Background="{x:Bind FallbackBrush, Mode=OneWay}">
                                     <Grid>
                                         <TextBlock Text="{x:Bind Initial, Mode=OneWay}" FontSize="72"
                                                    Foreground="#59FFFFFF" HorizontalAlignment="Center"
@@ -873,14 +881,22 @@
                           SelectionMode="None" IsItemClickEnabled="True"
                           ItemClick="ArtistGrid_ItemClick"
                           Visibility="{Binding IsArtistsVisible, Converter={StaticResource BoolToVisibility}}">
+                    <GridView.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <ItemsWrapGrid Orientation="Horizontal"
+                                           ItemWidth="{Binding Source={StaticResource LibraryCardSettings}, Path=ArtistItemWidth, Mode=OneWay}"/>
+                        </ItemsPanelTemplate>
+                    </GridView.ItemsPanel>
                     <GridView.ItemTemplate>
                         <DataTemplate x:DataType="models:ArtistCard">
-                            <Grid Width="180" Margin="6">
+                            <Grid Width="{Binding Source={StaticResource LibraryCardSettings}, Path=ArtistCardWidth, Mode=OneWay}" Margin="6">
                                 <Grid.RowDefinitions>
-                                    <RowDefinition Height="180"/>
+                                    <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <Border Grid.Row="0" Background="{x:Bind FallbackBrush, Mode=OneWay}">
+                                <Border Grid.Row="0"
+                                        Height="{Binding Source={StaticResource LibraryCardSettings}, Path=ArtistCardWidth, Mode=OneWay}"
+                                        Background="{x:Bind FallbackBrush, Mode=OneWay}">
                                     <TextBlock Text="{x:Bind Initial, Mode=OneWay}" FontSize="72"
                                                Foreground="#59FFFFFF" HorizontalAlignment="Center"
                                                VerticalAlignment="Center"/>
@@ -904,17 +920,25 @@
                           SelectionChanged="SongList_SelectionChanged"
                           ItemClick="MediaGrid_ItemClick"
                           Visibility="{Binding IsGenericVisible, Converter={StaticResource BoolToVisibility}}">
+                    <GridView.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <ItemsWrapGrid Orientation="Horizontal"
+                                           ItemWidth="{Binding Source={StaticResource LibraryCardSettings}, Path=GenericItemWidth, Mode=OneWay}"/>
+                        </ItemsPanelTemplate>
+                    </GridView.ItemsPanel>
                     <GridView.ItemTemplate>
                         <DataTemplate x:DataType="models:MediaItem">
-                            <Grid Width="180" Margin="6">
+                            <Grid Width="{Binding Source={StaticResource LibraryCardSettings}, Path=GenericCardWidth, Mode=OneWay}" Margin="6">
                                 <Grid.ContextFlyout>
                                     <StaticResource ResourceKey="MediaContextMenu"/>
                                 </Grid.ContextFlyout>
                                 <Grid.RowDefinitions>
-                                    <RowDefinition Height="180"/>
+                                    <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <Border Grid.Row="0" Background="{x:Bind FallbackBrush, Mode=OneWay}">
+                                <Border Grid.Row="0"
+                                        Height="{Binding Source={StaticResource LibraryCardSettings}, Path=GenericCardWidth, Mode=OneWay}"
+                                        Background="{x:Bind FallbackBrush, Mode=OneWay}">
                                     <Grid>
                                         <TextBlock Text="{x:Bind Initial, Mode=OneWay}" FontSize="64"
                                                    Foreground="#59FFFFFF" HorizontalAlignment="Center"
@@ -956,14 +980,22 @@
                           SelectionChanged="PlaylistGrid_SelectionChanged"
                           ItemClick="Playlist_ItemClick"
                           Visibility="{Binding IsPlaylistsVisible, Converter={StaticResource BoolToVisibility}}">
+                    <GridView.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <ItemsWrapGrid Orientation="Horizontal"
+                                           ItemWidth="{Binding Source={StaticResource LibraryCardSettings}, Path=PlaylistItemWidth, Mode=OneWay}"/>
+                        </ItemsPanelTemplate>
+                    </GridView.ItemsPanel>
                     <GridView.ItemTemplate>
                         <DataTemplate x:DataType="models:Playlist">
-                            <Grid Width="200" Margin="6">
+                            <Grid Width="{Binding Source={StaticResource LibraryCardSettings}, Path=PlaylistCardWidth, Mode=OneWay}" Margin="6">
                                 <Grid.RowDefinitions>
-                                    <RowDefinition Height="120"/>
+                                    <RowDefinition Height="Auto"/>
                                     <RowDefinition Height="Auto"/>
                                 </Grid.RowDefinitions>
-                                <Border Grid.Row="0" Background="#FF2A3A44" Padding="12">
+                                <Border Grid.Row="0"
+                                        Height="{Binding Source={StaticResource LibraryCardSettings}, Path=PlaylistCoverHeight, Mode=OneWay}"
+                                        Background="#FF2A3A44" Padding="12">
                                     <Grid>
                                         <FontIcon Glyph="&#xE8FD;" FontFamily="Segoe MDL2 Assets"
                                                   FontSize="40" Foreground="#AAFFFFFF"

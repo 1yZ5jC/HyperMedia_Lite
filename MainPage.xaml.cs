@@ -1368,6 +1368,8 @@ namespace HyperMedia_Lite
                 NavRail.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
                 HeaderMenuButton.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
                 _viewModel.UpdateHomeLayoutWidth(windowWidth, railWidth);
+                // 非主页卡片网格（专辑 / 歌手 / 媒体 / 播放列表）按可用宽度与紧凑模式同步列宽。
+                LibraryCardSettings.UpdateLayoutWidth(windowWidth, railWidth);
 
                 if (collapsed && MenuOverlay.Visibility == Visibility.Visible)
                 {

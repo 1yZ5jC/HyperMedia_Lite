@@ -8,6 +8,8 @@
     <Application.Resources>
         <!-- 主页缩略图形状（长方形 / 正方形）：主页卡片模板绑定此实例，设置页修改后即时生效 -->
         <services:HomeThumbnailSettings x:Key="HomeThumbSettings"/>
+        <!-- 媒体库卡片紧凑模式：专辑 / 歌手 / 媒体 / 播放列表网格与模板绑定此实例，随窗口宽度与设置实时更新 -->
+        <services:LibraryCardSettings x:Key="LibraryCardSettings"/>
         <!-- 全局设计令牌：Groove 风格（浅色 + 蓝色强调色，贴合参考界面） -->
         <SolidColorBrush x:Key="AccentBrush" Color="#FF0089D0"/>
         <SolidColorBrush x:Key="AccentPressedBrush" Color="#FF0074B3"/>
