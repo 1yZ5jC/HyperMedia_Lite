@@ -1108,9 +1108,17 @@ namespace HyperMedia_Lite
             }
             if (PlayerOverlay.Visibility == Visibility.Visible)
             {
-                _videoIdleTimer?.Stop();
-                PlayerOverlay.Visibility = Visibility.Collapsed;
-                UpdateTitleBarAppearance();
+                if (_viewModel.IsQueuePanelOpen)
+                {
+                    // 先收起播放队列面板，下一次返回键才关闭播放页。
+                    _viewModel.IsQueuePanelOpen = false;
+                }
+                else
+                {
+                    _videoIdleTimer?.Stop();
+                    PlayerOverlay.Visibility = Visibility.Collapsed;
+                    UpdateTitleBarAppearance();
+                }
                 e.Handled = true;
                 return;
             }
@@ -3089,6 +3097,16 @@ namespace HyperMedia_Lite
 
         private void CoreWindow_KeyDown(CoreWindow sender, KeyEventArgs args)
         {
+            if (PlayerOverlay.Visibility == Visibility.Visible)
+            {
+                if (args.VirtualKey == VirtualKey.Escape)
+                {
+                    HandlePlayerOverlayEscape();
+                    args.Handled = true;
+                }
+                return;
+            }
+
             if (PhotoOverlay.Visibility != Visibility.Visible)
             {
                 return;
@@ -3145,6 +3163,23 @@ namespace HyperMedia_Lite
                     args.Handled = true;
                     break;
             }
+        }
+
+        /// <summary>
+        /// 播放页的 Esc 分级：先收起播放队列面板，再按一次才关闭播放页。
+        /// 与返回键（OnBackRequested）同一套优先级。
+        /// </summary>
+        private void HandlePlayerOverlayEscape()
+        {
+            if (_viewModel.IsQueuePanelOpen)
+            {
+                // 与返回键同级：先收起播放队列面板。
+                _viewModel.IsQueuePanelOpen = false;
+                return;
+            }
+            _videoIdleTimer?.Stop();
+            PlayerOverlay.Visibility = Visibility.Collapsed;
+            UpdateTitleBarAppearance();
         }
 
         #endregion
