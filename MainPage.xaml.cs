@@ -1533,6 +1533,16 @@ namespace HyperMedia_Lite
                 NowPlayingVolumeButton.Visibility = inlineVolume ? Visibility.Visible : Visibility.Collapsed;
                 NowPlayingFullscreenButton.Visibility = inlineFullscreen ? Visibility.Visible : Visibility.Collapsed;
                 NowPlayingMoreButton.Visibility = showMore ? Visibility.Visible : Visibility.Collapsed;
+                // 音量图标按钮已内联显示时，「更多」菜单里的音量滑杆是重复入口，按宽度二选一。
+                bool showMoreVolume = !inlineVolume;
+                if (MoreVolumeHeader != null)
+                {
+                    MoreVolumeHeader.Visibility = showMoreVolume ? Visibility.Visible : Visibility.Collapsed;
+                }
+                if (MoreVolumeSlider != null)
+                {
+                    MoreVolumeSlider.Visibility = showMoreVolume ? Visibility.Visible : Visibility.Collapsed;
+                }
                 if (MoreFullscreenButton != null)
                 {
                     MoreFullscreenButton.Visibility = UwpCompat.IsMobile ? Visibility.Collapsed : Visibility.Visible;
@@ -1770,6 +1780,23 @@ namespace HyperMedia_Lite
 
                 MoreButton.Visibility = wide ? Visibility.Visible : Visibility.Collapsed;
                 PlayerOverflowButton.Visibility = wide ? Visibility.Collapsed : Visibility.Visible;
+                // 播放条上已显示音量滑杆时，菜单里的「音量 ±10%」是重复调节器，一并隐藏（保留静音）。
+                bool showOverflowVolumeItems = !showVolume;
+                if (OverflowVolumeSeparator != null)
+                {
+                    OverflowVolumeSeparator.Visibility = showOverflowVolumeItems
+                        ? Visibility.Visible : Visibility.Collapsed;
+                }
+                if (OverflowVolumeUpItem != null)
+                {
+                    OverflowVolumeUpItem.Visibility = showOverflowVolumeItems
+                        ? Visibility.Visible : Visibility.Collapsed;
+                }
+                if (OverflowVolumeDownItem != null)
+                {
+                    OverflowVolumeDownItem.Visibility = showOverflowVolumeItems
+                        ? Visibility.Visible : Visibility.Collapsed;
+                }
             }
             catch { }
         }

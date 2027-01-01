@@ -2464,6 +2464,7 @@ namespace HyperMedia_Lite.ViewModels
             OnPropertyChanged(nameof(HasEmbeddedSubtitles));
             OnPropertyChanged(nameof(IsCurrentVideo));
             OnPropertyChanged(nameof(IsCurrentAudio));
+            OnPropertyChanged(nameof(PlayOnceText));
             OnPropertyChanged(nameof(IsPlayOrderVisible));
             UpdateNavCounts();
             if (_currentNav == NavTarget.Queue)
@@ -3763,6 +3764,9 @@ namespace HyperMedia_Lite.ViewModels
                 }
             }
         }
+
+        /// <summary>「只播放本曲」菜单项文案：播放视频时显示「只播放本视频」。</summary>
+        public string PlayOnceText => IsCurrentVideo ? "只播放本视频" : "只播放本曲";
 
         public string CurrentTimeText => FormatTime(_playback.Position);
 

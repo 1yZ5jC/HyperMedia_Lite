@@ -42,6 +42,11 @@ namespace HyperMedia_Lite
             ExpandLibrarySwitch.IsOn = PlaybackSettings.ExpandLibrary;
             CompactCardSwitch.IsOn = LibraryCardSettings.CompactEnabled;
             DropImportSwitch.IsOn = DragDropSettings.ImportToLibrary;
+            // 拖拽是桌面能力（从资源管理器拖入）：手机上没有拖拽来源，隐藏该设置避免误导。
+            if (UwpCompat.IsMobile)
+            {
+                DragDropOptionsPanel.Visibility = Visibility.Collapsed;
+            }
 
             CompatibilityText.Text = UwpCompat.HasModernPlayback
                 ? "当前系统支持应用内视频播放（MediaPlayerElement / 播放会话）。"

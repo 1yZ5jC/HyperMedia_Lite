@@ -1324,11 +1324,11 @@
                                         <MenuFlyoutItem Text="随机播放" Command="{Binding SetPlayModeCommand}" CommandParameter="Shuffle"/>
                                         <MenuFlyoutItem Text="列表循环" Command="{Binding SetPlayModeCommand}" CommandParameter="RepeatAll"/>
                                         <MenuFlyoutItem Text="单曲循环" Command="{Binding SetPlayModeCommand}" CommandParameter="RepeatOne"/>
-                                        <MenuFlyoutItem Text="只播放本曲" Command="{Binding SetPlayModeCommand}" CommandParameter="PlayOnce"/>
+                                        <MenuFlyoutItem Text="{Binding PlayOnceText}" Command="{Binding SetPlayModeCommand}" CommandParameter="PlayOnce"/>
                                     </MenuFlyoutSubItem>
-                                    <MenuFlyoutSeparator/>
-                                    <MenuFlyoutItem Text="音量 +10%" Click="VolumeUp_Click"/>
-                                    <MenuFlyoutItem Text="音量 -10%" Click="VolumeDown_Click"/>
+                                    <MenuFlyoutSeparator x:Name="OverflowVolumeSeparator"/>
+                                    <MenuFlyoutItem x:Name="OverflowVolumeUpItem" Text="音量 +10%" Click="VolumeUp_Click"/>
+                                    <MenuFlyoutItem x:Name="OverflowVolumeDownItem" Text="音量 -10%" Click="VolumeDown_Click"/>
                                     <MenuFlyoutItem Text="静音" Click="Mute_Click"/>
                                     <MenuFlyoutSeparator/>
                                     <MenuFlyoutItem Text="展开播放页面" Click="OpenPlayer_Click"/>
@@ -1874,7 +1874,7 @@
                                                     Command="{Binding SetPlayModeCommand}" CommandParameter="RepeatAll"/>
                                             <Button Content="单曲循环" Padding="8,4" Margin="0,0,6,6"
                                                     Command="{Binding SetPlayModeCommand}" CommandParameter="RepeatOne"/>
-                                            <Button Content="只播放本曲" Padding="8,4" Margin="0,0,6,6"
+                                            <Button Content="{Binding PlayOnceText}" Padding="8,4" Margin="0,0,6,6"
                                                     Command="{Binding SetPlayModeCommand}" CommandParameter="PlayOnce"/>
                                         </controls:WordWrapPanel>
 
@@ -1882,8 +1882,8 @@
                                         <Button Content="{Binding RateText}" Padding="12,4" Margin="0,0,0,4"
                                                 Command="{Binding CycleRateCommand}"/>
 
-                                        <TextBlock Text="音量" FontSize="12" Foreground="#CCFFFFFF" Margin="0,4,0,0"/>
-                                        <Slider IsThumbToolTipEnabled="False" RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}"
+                                        <TextBlock x:Name="MoreVolumeHeader" Text="音量" FontSize="12" Foreground="#CCFFFFFF" Margin="0,4,0,0"/>
+                                        <Slider x:Name="MoreVolumeSlider" IsThumbToolTipEnabled="False" RequestedTheme="Dark" Style="{StaticResource PlayerSliderStyle}"
                                                 Minimum="0" Maximum="100" Margin="0,0,0,2"
                                                 Value="{Binding Volume, Mode=TwoWay}"
                                                 Foreground="{StaticResource OverlaySliderFillBrush}"
