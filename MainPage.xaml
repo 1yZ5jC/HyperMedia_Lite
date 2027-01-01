@@ -2048,9 +2048,14 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="0" x:Name="InfoColumn"/>
             </Grid.ColumnDefinitions>
+            <!-- Row1 供窄窗模式的底部信息面板使用（ApplyPhotoInfoLayout 按窗口宽度切换排列） -->
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
 
             <!-- 主图区 -->
-            <Grid Grid.Column="0">
+            <Grid x:Name="PhotoHost" Grid.Row="0" Grid.Column="0">
                 <controls:ImageViewer x:Name="PhotoViewer" Margin="0,56,0,92"
                                       ZoomFactorChanged="PhotoViewer_ZoomFactorChanged"
                                       DoubleTappedOccurred="PhotoViewer_DoubleTappedOccurred"/>

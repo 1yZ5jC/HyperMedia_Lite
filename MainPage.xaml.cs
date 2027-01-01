@@ -90,6 +90,7 @@ namespace HyperMedia_Lite
             ApplyNavRailLayout();
             ApplyMiniPlayerLayout();
             ApplyNowPlayingLayout();
+            ApplyPhotoInfoLayout();
             ApplySortMenuVisibility();
 
             // 按平台能力隐藏桌面专属功能入口（能力定义见 UwpCompat）。
@@ -1517,6 +1518,7 @@ namespace HyperMedia_Lite
             ApplyNavRailLayout(windowWidth);
             ApplyMiniPlayerLayout();
             ApplyNowPlayingLayout();
+            ApplyPhotoInfoLayout();
         }
 
         private const double CompactTopBarHeight = 44;
@@ -2333,6 +2335,7 @@ namespace HyperMedia_Lite
         {
             PhotoOverlay.Visibility = Visibility.Visible;
             UpdateTitleBarAppearance();
+            ApplyPhotoInfoLayout();
             // 单张打开（外部文件 / 单图文件夹）时提供「加载同文件夹图片」入口。
             LoadFolderPhotosButton.Visibility = _photoItems.Count == 1
                 ? Visibility.Visible : Visibility.Collapsed;
@@ -2571,10 +2574,43 @@ namespace HyperMedia_Lite
         private void Info_Click(object sender, RoutedEventArgs e)
         {
             _infoOpen = !_infoOpen;
-            InfoPanel.Visibility = _infoOpen ? Visibility.Visible : Visibility.Collapsed;
-            double panelWidth = Math.Min(300, Math.Max(180, Window.Current.Bounds.Width - 260));
-            InfoColumn.Width = new GridLength(_infoOpen ? panelWidth : 0);
+            ApplyPhotoInfoLayout();
             PhotoViewer.ResetView();
+        }
+
+        /// <summary>
+        /// 图片信息面板的排列：宽窗左右（右侧栏，挤压图片宽度）；
+        /// 窄窗（&lt;641）上下——信息面板变为图片下方的整宽底部面板，图片保持完整宽度。
+        /// </summary>
+        private void ApplyPhotoInfoLayout()
+        {
+            bool narrow = Window.Current.Bounds.Width < 641;
+            if (narrow)
+            {
+                Grid.SetRow(InfoPanel, 1);
+                Grid.SetColumn(InfoPanel, 0);
+                Grid.SetColumnSpan(InfoPanel, 2);
+                double height = Math.Min(280, Math.Max(150, GetPlayerOverlayHeight() * 0.4));
+                InfoPanel.Height = height;
+                // 胶片条位于第 0 行底部（信息面板上方），不与信息面板重叠：
+                // 面板直接贴到灯箱底边，不再预留 92px 的胶片条空白。
+                InfoPanel.Margin = new Thickness(0, 0, 0, 0);
+                InfoPanel.BorderThickness = new Thickness(0, 1, 0, 0);
+                InfoColumn.Width = new GridLength(0);
+            }
+            else
+            {
+                Grid.SetRow(InfoPanel, 0);
+                Grid.SetColumn(InfoPanel, 1);
+                Grid.SetColumnSpan(InfoPanel, 1);
+                InfoPanel.Height = double.NaN;
+                InfoPanel.Margin = new Thickness(0, 56, 0, 92);
+                InfoPanel.BorderThickness = new Thickness(1, 0, 0, 0);
+                double panelWidth = Math.Min(300, Math.Max(180, Window.Current.Bounds.Width - 260));
+                InfoColumn.Width = new GridLength(_infoOpen ? panelWidth : 0);
+            }
+            InfoPanel.Visibility = _infoOpen ? Visibility.Visible : Visibility.Collapsed;
+            PhotoHost.SetValue(Grid.ColumnSpanProperty, narrow ? 2 : 1);
         }
 
         private void PhotoViewer_DoubleTappedOccurred(object sender, EventArgs e)
