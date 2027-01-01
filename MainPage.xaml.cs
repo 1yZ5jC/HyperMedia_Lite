@@ -209,6 +209,8 @@ namespace HyperMedia_Lite
                 App.PendingPhotoStart = null;
                 App.PendingPlayerItem = null;
                 App.PendingExternalNotice = null;
+                // 立即遮住主页：验证期间不再闪现主界面，直接过渡到播放页 / 灯箱。
+                ShowOpeningSplash();
             }
             // 接管离开旧页面期间完成的外部打开结果 / 提示。
             RestorePendingExternalPresentation();
@@ -343,6 +345,8 @@ namespace HyperMedia_Lite
                     ? new Action<string>(message => ShowDropNotice(message, 0))
                     : null;
                 var result = await _viewModel.OpenExternalFilesAsync(items, importToLibrary, progress);
+                // 成功打开展示层时展示层会自行关闭遮罩；这里兜底覆盖“全部被拒 / 无可打开”的情况。
+                HideOpeningSplash();
                 DebugLog.Write(source,
                     $"valid={result.ValidCount}, opened={result.OpenedCount}, " +
                     $"rejected={result.Rejections.Count}, folders={result.FolderCount}, " +
@@ -386,6 +390,7 @@ namespace HyperMedia_Lite
             catch (Exception ex)
             {
                 DebugLog.Write(source, "external open failed: " + ex.Message);
+                HideOpeningSplash();
                 ShowExternalNotice("处理外部文件失败：" + ex.Message, 15);
                 if (!_isPageActive)
                 {
@@ -462,6 +467,20 @@ namespace HyperMedia_Lite
                 }
             }
             return string.Join("\n", lines);
+        }
+
+        /// <summary>
+        /// 文件关联激活的全屏加载层：从资源管理器双击打开时先显示它，
+        /// 验证完成直接过渡到播放页 / 灯箱，不闪现主界面。
+        /// </summary>
+        private void ShowOpeningSplash()
+        {
+            OpeningSplash.Visibility = Visibility.Visible;
+        }
+
+        private void HideOpeningSplash()
+        {
+            OpeningSplash.Visibility = Visibility.Collapsed;
         }
 
         private void ShowDropNotice(string message, double autoHideSeconds)
@@ -1135,6 +1154,7 @@ namespace HyperMedia_Lite
         private void OnPlayerRequested(object sender, MediaItem item)
         {
             bool isVideo = item != null && item.Kind == MediaKind.Video;
+            HideOpeningSplash();
 
             // 拖入音频 / 视频时可能正停留在图片灯箱或歌词选择面板上，先收起这些覆盖层，
             // 确保播放界面显示在最上层。
@@ -2194,13 +2214,21 @@ namespace HyperMedia_Lite
 
         private void OnPhotoRequested(object sender, MediaItem item)
         {
+            HideOpeningSplash();
             _photoItems = _viewModel.CurrentItems.Where(i => i.Kind == MediaKind.Photo).ToList();
             _photoIndex = _photoItems.IndexOf(item);
             if (_photoIndex < 0)
             {
-                // 文件关联打开的图片不一定在媒体库里，单独组成可翻页列表。
-                _photoItems = new List<MediaItem> { item };
-                _photoIndex = 0;
+                // 主页 / 统计视图会清空 CurrentItems：点「最近添加」等卡片的图片时
+                // 用同一文件夹下的图片组成灯箱集合，而不是只显示这一张。
+                _photoItems = _viewModel.GetSameFolderPhotos(item);
+                _photoIndex = _photoItems.IndexOf(item);
+                if (_photoIndex < 0)
+                {
+                    // 文件关联打开且不在媒体库的图片，单独组成可翻页列表。
+                    _photoItems = new List<MediaItem> { item };
+                    _photoIndex = 0;
+                }
             }
             ShowPhotoOverlay();
         }
@@ -2208,6 +2236,7 @@ namespace HyperMedia_Lite
         private void OnPhotoCollectionRequested(
             object sender, IReadOnlyList<MediaItem> items, MediaItem startItem)
         {
+            HideOpeningSplash();
             if (items == null || items.Count == 0) return;
             _photoItems = items.Where(i => i != null && i.Kind == MediaKind.Photo).ToList();
             if (_photoItems.Count == 0) return;
@@ -2216,10 +2245,97 @@ namespace HyperMedia_Lite
             ShowPhotoOverlay();
         }
 
+        /// <summary>当前灯箱项（索引越界时取最后一项）。</summary>
+        private MediaItem CurrentLightboxItem()
+        {
+            if (_photoItems.Count == 0)
+            {
+                return null;
+            }
+            int index = Math.Min(Math.Max(_photoIndex, 0), _photoItems.Count - 1);
+            return _photoItems[index];
+        }
+
+        private void ApplySiblingCollection(MediaItem item, List<MediaItem> siblings)
+        {
+            if (siblings == null)
+            {
+                ShowExternalNotice("系统未授权访问该文件夹。", 6);
+                return;
+            }
+            if (siblings.Count <= 1)
+            {
+                ShowExternalNotice("该文件夹没有其他图片。", 4);
+                return;
+            }
+            OnPhotoCollectionRequested(this, siblings, item);
+            ShowExternalNotice($"已加载同文件夹的 {siblings.Count} 张图片。", 4);
+        }
+
+        /// <summary>
+        /// 「加载同文件夹图片」：先静默枚举（图片库内 / 已授权文件夹可行）；
+        /// 被沙箱拒绝时弹出文件夹选择器让用户授权一次（记住访问权限，之后不再需要）。
+        /// 不支持的设备（如 Xbox）上选择器会抛异常，给出提示后保持现状。
+        /// </summary>
+        private async void LoadFolderPhotos_Click(object sender, RoutedEventArgs e)
+        {
+            var item = CurrentLightboxItem();
+            if (item?.File == null)
+            {
+                return;
+            }
+
+            var siblings = await _viewModel.GetSiblingPhotosAsync(item);
+            if (siblings != null)
+            {
+                // 枚举成功（可能为空 = 文件夹里没有其他图片）。
+                ApplySiblingCollection(item, siblings);
+                return;
+            }
+
+            var folder = await PickPhotoFolderAsync();
+            if (folder == null)
+            {
+                return;
+            }
+
+            // 记住访问权限：之后的媒体库刷新会包含该文件夹，同文件夹浏览不再需要重新授权。
+            _viewModel.RememberFolder(folder);
+            siblings = await _viewModel.GetPhotosInFolderAsync(folder, item);
+            if (siblings == null)
+            {
+                ShowExternalNotice("无法读取该文件夹。", 6);
+                return;
+            }
+            ApplySiblingCollection(item, siblings);
+        }
+
+        private async System.Threading.Tasks.Task<StorageFolder> PickPhotoFolderAsync()
+        {
+            try
+            {
+                var picker = new Windows.Storage.Pickers.FolderPicker
+                {
+                    ViewMode = Windows.Storage.Pickers.PickerViewMode.Thumbnail,
+                    SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.PicturesLibrary
+                };
+                picker.FileTypeFilter.Add("*");
+                return await picker.PickSingleFolderAsync();
+            }
+            catch (Exception ex)
+            {
+                ShowExternalNotice("当前平台不支持文件夹选择：" + ex.Message, 8);
+                return null;
+            }
+        }
+
         private void ShowPhotoOverlay()
         {
             PhotoOverlay.Visibility = Visibility.Visible;
             UpdateTitleBarAppearance();
+            // 单张打开（外部文件 / 单图文件夹）时提供「加载同文件夹图片」入口。
+            LoadFolderPhotosButton.Visibility = _photoItems.Count == 1
+                ? Visibility.Visible : Visibility.Collapsed;
             Filmstrip.ItemsSource = _photoItems;
             if (_photoIndex >= 0 && _photoIndex < _photoItems.Count)
             {
@@ -2671,6 +2787,49 @@ namespace HyperMedia_Lite
                 int direction = fallback > _photoIndex ? 1 : -1;
                 _photoIndex = fallback;
                 _ = ShowPhotoAsync(direction);
+            }
+        }
+
+        /// <summary>胶片条已发起加载的项（容器反复实现 / 导航时去重），仅 UI 线程访问。</summary>
+        private readonly HashSet<MediaItem> _filmstripThumbnailInFlight = new HashSet<MediaItem>();
+
+        /// <summary>
+        /// 胶片条容器进入视图（虚拟化实现）即确保该项的预览已加载：
+        /// 凡是已在胶卷中显示的图片必须能看到缩略图，与固定数量的预取无关。
+        /// </summary>
+        private void Filmstrip_ContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+        {
+            if (PhotoOverlay.Visibility != Visibility.Visible || args.InRecycleQueue)
+            {
+                return;
+            }
+            if (args.Item is MediaItem item)
+            {
+                _ = EnsureFilmstripThumbnailAsync(item);
+            }
+        }
+
+        private async System.Threading.Tasks.Task EnsureFilmstripThumbnailAsync(MediaItem item)
+        {
+            if (item == null || item.HasThumbnail)
+            {
+                return;
+            }
+            if (!_filmstripThumbnailInFlight.Add(item))
+            {
+                return;
+            }
+            try
+            {
+                await item.LoadThumbnailAsync();
+            }
+            catch
+            {
+                // 单张加载失败保留占位块，滚动回来时会随容器重新实现而重试。
+            }
+            finally
+            {
+                _filmstripThumbnailInFlight.Remove(item);
             }
         }
 

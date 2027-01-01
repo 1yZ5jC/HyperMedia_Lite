@@ -27,7 +27,8 @@ namespace HyperMedia_Lite.Services
             ".mp4", ".m4v", ".mkv", ".avi", ".mov", ".wmv", ".mpg", ".mpeg", ".webm"
         };
 
-        private static readonly string[] PhotoExtensions =
+        /// <summary>图片扩展名白名单（外部文件的同文件夹枚举也使用它）。</summary>
+        public static readonly string[] PhotoExtensions =
         {
             ".jpg", ".jpeg", ".png", ".bmp", ".gif", ".heic", ".tif", ".tiff"
         };
@@ -280,6 +281,19 @@ namespace HyperMedia_Lite.Services
         public void ClearSavedFiles()
         {
             StorageApplicationPermissions.FutureAccessList.Clear();
+        }
+
+        /// <summary>记住文件夹访问权限（hmd 前缀令牌）；媒体库刷新会重新扫描其子文件夹。</summary>
+        public void RememberFolder(StorageFolder folder)
+        {
+            try
+            {
+                StorageApplicationPermissions.FutureAccessList.AddOrReplace(FolderTokenFor(folder), folder);
+            }
+            catch (Exception)
+            {
+                // 无法持久化时本次会话仍可使用。
+            }
         }
 
         private static string TokenFor(StorageFile file)

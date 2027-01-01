@@ -10,6 +10,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Windows.Storage;
+using Windows.Storage.Search;
 using Windows.UI;
 using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Media.Imaging;
@@ -1140,17 +1141,41 @@ namespace HyperMedia_Lite.ViewModels
             result.OpenedCount = openedItems.Count;
             result.IgnoredOtherKindCount = usable.Count - openedItems.Count;
             result.OpenedStartItem = first;
+
+            // 从文件夹打开单张图片时，尝试把同文件夹的其余图片补进灯箱集合。
+            // 先枚举父文件夹（图片库内 / 已授权文件夹可行）；被沙箱拒绝时退回
+            // 媒体库中同文件夹的图片（该文件夹此前导入过时可用）；都没有则维持单张。
+            // OpenedCount 保持为用户实际打开的文件数。
+            if (first.Kind == MediaKind.Photo && openedItems.Count == 1)
+            {
+                var siblings = await GetSiblingPhotosAsync(first);
+                if (siblings == null)
+                {
+                    var libraryPhotos = GetSameFolderPhotos(first);
+                    if (libraryPhotos.Count > 1)
+                    {
+                        siblings = libraryPhotos;
+                    }
+                }
+                if (siblings != null && siblings.Count > 1)
+                {
+                    openedItems = siblings;
+                }
+            }
             result.OpenedItems.AddRange(openedItems);
 
             // 文件关联 / 临时打开的文件不在库扫描流程里，必须显式加载缩略图，
             // 否则播放器封面与图片胶片条没有预览；首项等加载完再打开，其余顺序补齐。
+            // 预热只覆盖前段，滚动到更后面的项由胶片条的 ContainerContentChanging 按需加载，
+            // 凡是已经在胶卷中显示的图片一定会补上预览。
             if (!first.HasThumbnail)
             {
                 await first.LoadThumbnailAsync();
             }
             if (openedItems.Count > 1)
             {
-                _ = LoadExternalThumbnailsAsync(openedItems.Skip(1).ToList());
+                int eagerThumbnails = Helpers.UwpCompat.IsMobile ? 30 : 300;
+                _ = LoadExternalThumbnailsAsync(openedItems.Skip(1).Take(eagerThumbnails).ToList());
             }
 
             if (first.Kind == MediaKind.Photo)
@@ -1162,6 +1187,73 @@ namespace HyperMedia_Lite.ViewModels
                 await OpenPlaybackCollectionAsync(openedItems, first);
             }
             return result;
+        }
+
+        /// <summary>
+        /// 枚举同文件夹图片（父文件夹 → 过滤图片扩展名 → 按文件名排序）。
+        /// 沙箱只在有权限时允许枚举：图片库内、已授权（导入 / 选择器记住）的文件夹可行；
+        /// 其他位置会拒绝访问——此时返回 null（区别于“文件夹没有图片”的空列表）。
+        /// </summary>
+        public async Task<List<MediaItem>> GetSiblingPhotosAsync(MediaItem item)
+        {
+            try
+            {
+                if (item?.File == null)
+                {
+                    return null;
+                }
+                var parent = await item.File.GetParentAsync();
+                if (parent == null)
+                {
+                    return null;
+                }
+                return await GetPhotosInFolderAsync(parent, item);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// 枚举指定文件夹中的图片（浅层，按文件名排序，复用 reuseItem 的实例）。
+        /// 选择器返回的文件夹已带授权，必定可枚举；异常时返回 null。
+        /// </summary>
+        public async Task<List<MediaItem>> GetPhotosInFolderAsync(StorageFolder folder, MediaItem reuseItem)
+        {
+            try
+            {
+                if (folder == null)
+                {
+                    return null;
+                }
+                var options = new QueryOptions(CommonFileQuery.DefaultQuery, LibraryService.PhotoExtensions)
+                {
+                    FolderDepth = FolderDepth.Shallow
+                };
+                var files = await folder.CreateFileQueryWithOptions(options).GetFilesAsync();
+                var siblings = new List<MediaItem>();
+                foreach (var file in files)
+                {
+                    if (LibraryService.GetKind(file.FileType) != MediaKind.Photo)
+                    {
+                        continue;
+                    }
+                    // 沿用已打开实例（其缩略图 / 属性已就绪），其余新建轻量条目。
+                    bool isReuse = reuseItem != null && !string.IsNullOrEmpty(reuseItem.Path)
+                        && string.Equals(file.Path, reuseItem.Path, StringComparison.OrdinalIgnoreCase);
+                    siblings.Add(isReuse ? reuseItem : new MediaItem(file, MediaKind.Photo));
+                }
+                siblings.Sort((a, b) => string.Compare(
+                    System.IO.Path.GetFileName(a.Path ?? a.File?.Name ?? string.Empty),
+                    System.IO.Path.GetFileName(b.Path ?? b.File?.Name ?? string.Empty),
+                    StringComparison.OrdinalIgnoreCase));
+                return siblings;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         private static async Task LoadExternalThumbnailsAsync(List<MediaItem> items)
@@ -1392,6 +1484,57 @@ namespace HyperMedia_Lite.ViewModels
             UpdateSortOptionsForNav();
             UpdateRecentAutoFilterNote();
             ApplyViews();
+        }
+
+        /// <summary>记住文件夹访问权限（供外部打开后的同文件夹浏览与后续媒体库刷新）。</summary>
+        public void RememberFolder(StorageFolder folder)
+        {
+            _library.RememberFolder(folder);
+        }
+
+        /// <summary>
+        /// 同一文件夹下的图片（含指定项），按文件名排序。
+        /// 主页等会清空 CurrentItems 的视图上点击图片时，用它与同文件夹图片组成灯箱集合。
+        /// </summary>
+        public List<MediaItem> GetSameFolderPhotos(MediaItem item)
+        {
+            var result = new List<MediaItem>();
+            if (item == null || item.Kind != MediaKind.Photo)
+            {
+                return result;
+            }
+            string folder = string.IsNullOrEmpty(item.Path)
+                ? null
+                : System.IO.Path.GetDirectoryName(item.Path);
+            if (string.IsNullOrEmpty(folder))
+            {
+                result.Add(item);
+                return result;
+            }
+
+            foreach (var candidate in _allItems)
+            {
+                if (candidate == null || candidate.Kind != MediaKind.Photo
+                    || string.IsNullOrEmpty(candidate.Path))
+                {
+                    continue;
+                }
+                string candidateFolder = System.IO.Path.GetDirectoryName(candidate.Path);
+                if (string.Equals(candidateFolder, folder, StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Add(candidate);
+                }
+            }
+            // 点击的项可能来自主页缓存等非库实例，确保它在集合里。
+            if (!result.Contains(item))
+            {
+                result.Add(item);
+            }
+            result.Sort((a, b) => string.Compare(
+                System.IO.Path.GetFileName(a.Path ?? string.Empty),
+                System.IO.Path.GetFileName(b.Path ?? string.Empty),
+                StringComparison.OrdinalIgnoreCase));
+            return result;
         }
 
         public async Task OpenItemAsync(MediaItem item, bool fromRecent = false)

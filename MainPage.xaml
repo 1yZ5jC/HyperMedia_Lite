@@ -2168,6 +2168,12 @@
                             AutomationProperties.Name="磁贴轮播">
                         <FontIcon Glyph="&#xE91B;" FontFamily="Segoe MDL2 Assets" FontSize="15"/>
                     </Button>
+                    <Button x:Name="LoadFolderPhotosButton" Style="{StaticResource OverlayIconButtonStyle}" Margin="0,0,4,0"
+                            ToolTipService.ToolTip="加载同文件夹图片" Click="LoadFolderPhotos_Click"
+                            AutomationProperties.Name="加载同文件夹图片"
+                            Visibility="Collapsed">
+                        <FontIcon Glyph="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="15"/>
+                    </Button>
                     <Button x:Name="PhotoRotateBackButton" Style="{StaticResource OverlayIconButtonStyle}" Margin="0,0,4,0"
                             ToolTipService.ToolTip="逆时针旋转"
                             Click="RotateBack_Click" AutomationProperties.Name="逆时针旋转">
@@ -2241,6 +2247,7 @@
                           ItemContainerStyle="{StaticResource FilmstripItemStyle}"
                           IsItemClickEnabled="True" ItemClick="Filmstrip_ItemClick"
                           LayoutUpdated="Filmstrip_LayoutUpdated"
+                          ContainerContentChanging="Filmstrip_ContainerContentChanging"
                           ScrollViewer.HorizontalScrollMode="Enabled"
                           ScrollViewer.VerticalScrollMode="Disabled"
                           ScrollViewer.HorizontalScrollBarVisibility="Auto"
@@ -2308,5 +2315,15 @@
                            TextWrapping="Wrap" LineHeight="20"/>
             </ScrollViewer>
         </Border>
+
+        <!-- 文件关联打开的全屏加载层：双击打开文件时直接过渡到播放页 / 灯箱，不闪现主界面 -->
+        <Grid x:Name="OpeningSplash" Grid.Row="1" Grid.ColumnSpan="2" Visibility="Collapsed"
+              Background="{StaticResource AccentBrush}">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <ProgressRing IsActive="True" Width="48" Height="48" Foreground="White"/>
+                <TextBlock Text="正在打开文件…" FontSize="15" Foreground="White"
+                           HorizontalAlignment="Center" Margin="0,14,0,0"/>
+            </StackPanel>
+        </Grid>
     </Grid>
 </Page>
