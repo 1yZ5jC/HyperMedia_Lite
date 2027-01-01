@@ -120,11 +120,6 @@ namespace HyperMedia_Lite
             PhotoViewer.SwipePreviousRequested += (s, args) => PhotoPrevious_Click(this, new RoutedEventArgs());
             PhotoViewer.WheelNextRequested += (s, args) => PhotoNext_Click(this, new RoutedEventArgs());
             PhotoViewer.WheelPreviousRequested += (s, args) => PhotoPrevious_Click(this, new RoutedEventArgs());
-            // 信息面板打开时，点击面板以外的图片区域收起面板（即使事件被内部标记已处理也接管）。
-            PhotoHost.AddHandler(
-                Windows.UI.Xaml.UIElement.TappedEvent,
-                new Windows.UI.Xaml.Input.TappedEventHandler(PhotoHost_Tapped),
-                handledEventsToo: true);
 
             Loaded += MainPage_Loaded;
         }
@@ -1094,15 +1089,7 @@ namespace HyperMedia_Lite
             }
             if (PhotoOverlay.Visibility == Visibility.Visible)
             {
-                if (_infoOpen)
-                {
-                    // 先收起图片信息面板，下一次返回键才关闭灯箱。
-                    CloseInfoPanel();
-                }
-                else
-                {
-                    ClosePhotoOverlay();
-                }
+                ClosePhotoOverlay();
                 e.Handled = true;
                 return;
             }
@@ -2591,51 +2578,6 @@ namespace HyperMedia_Lite
             PhotoViewer.ResetView();
         }
 
-        /// <summary>关闭图片信息面板（面板关闭按钮 / 点击面板外 / 返回键 / Esc 共用）。</summary>
-        private void CloseInfoPanel()
-        {
-            if (!_infoOpen)
-            {
-                return;
-            }
-            _infoOpen = false;
-            ApplyPhotoInfoLayout();
-            PhotoViewer.ResetView();
-        }
-
-        private void CloseInfo_Click(object sender, RoutedEventArgs e)
-        {
-            CloseInfoPanel();
-        }
-
-        /// <summary>点击信息面板以外的图片区域时收起面板（按钮上的点击除外，避免误关）。</summary>
-        private void PhotoHost_Tapped(object sender, TappedRoutedEventArgs e)
-        {
-            if (!_infoOpen)
-            {
-                return;
-            }
-            if (IsInsideButton(e.OriginalSource as DependencyObject))
-            {
-                return;
-            }
-            CloseInfoPanel();
-            e.Handled = true;
-        }
-
-        private static bool IsInsideButton(DependencyObject source)
-        {
-            while (source != null)
-            {
-                if (source is Windows.UI.Xaml.Controls.Button)
-                {
-                    return true;
-                }
-                source = VisualTreeHelper.GetParent(source);
-            }
-            return false;
-        }
-
         /// <summary>
         /// 图片信息面板的排列：宽窗左右（右侧栏，挤压图片宽度）；
         /// 窄窗（&lt;641）上下——信息面板变为图片下方的整宽底部面板，图片保持完整宽度。
@@ -3097,15 +3039,7 @@ namespace HyperMedia_Lite
             switch (args.VirtualKey)
             {
                 case VirtualKey.Escape:
-                    if (_infoOpen)
-                    {
-                        // 与返回键同级：先收起图片信息面板。
-                        CloseInfoPanel();
-                    }
-                    else
-                    {
-                        ClosePhoto_Click(this, new RoutedEventArgs());
-                    }
+                    ClosePhoto_Click(this, new RoutedEventArgs());
                     args.Handled = true;
                     break;
                 case VirtualKey.Left:
