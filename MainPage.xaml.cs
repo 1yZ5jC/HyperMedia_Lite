@@ -51,6 +51,10 @@ namespace HyperMedia_Lite
         private MediaItem _externalVideoItem;
         private DispatcherTimer _videoIdleTimer;
         private bool _isWindowActive = true;
+        private bool _isPageActive;
+        private bool _isPageLoaded;
+        private bool _isProcessingExternalItems;
+        private DispatcherTimer _dropNoticeTimer;
 
         public MainPage()
         {
@@ -64,6 +68,10 @@ namespace HyperMedia_Lite
             _viewModel = App.MainViewModel;
             HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("MainPage after MainViewModel");
             DataContext = _viewModel;
+
+            // Tiny / Narrow / Medium 视觉状态会改写 HomeScrollViewer.Padding；
+            // 监听内边距变化，结合滚动区实际宽度重算主页卡片布局。
+            HomeScrollViewer.RegisterPropertyChangedCallback(Control.PaddingProperty, OnHomeScrollViewerPaddingChanged);
 
             // 把在线歌词候选选择页接到加载管线；面板作为覆盖层显示，关闭后回到正在播放。
             LyricPickerService.PickerFrame = LyricPickerFrame;
@@ -111,19 +119,32 @@ namespace HyperMedia_Lite
             ApplyMiniPlayerLayout();
             ApplyNowPlayingLayout();
             HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("MainPage_Loaded begin");
-            await _viewModel.InitializeAsync();
-            HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("MainPage initialized");
+            _isPageLoaded = true;
+            // 文件关联冷启动：页面已加载并订阅事件后立即开始验证，
+            // 不等待首次媒体库扫描（移动端可达数分钟），避免打开文件被扫描阻塞。
+            TryStartPendingFileActivation();
+            try
+            {
+                await _viewModel.InitializeAsync();
+                HyperMedia_Lite.Helpers.DebugLog.WriteStartupStep("MainPage initialized");
+            }
+            finally
+            {
+                TryStartPendingFileActivation();
+            }
 
             // 自定义标题栏：整个应用生命周期只设置一次拖动区。
             try { Window.Current.SetTitleBar(AppTitleBar); } catch { }
             UpdateTitleBarAppearance();
             SyncMultiSelectControls();
-
+            RestorePendingExternalPresentation();
+            ShowPendingExternalNotice();
         }
 
         protected override void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
+            _isPageActive = true;
             // 页面会被 Frame 缓存复用，返回时重新订阅（先退订确保不重复）。
             UnsubscribeViewModel();
             SubscribeViewModel();
@@ -169,46 +190,308 @@ namespace HyperMedia_Lite
                 }
             }
 
-            // 文件关联启动：打开传入的媒体文件。
+            // 文件关联启动：先暂存传入的媒体文件，初始化完成且页面处于活动状态后再打开。
             if (e.Parameter is IReadOnlyList<IStorageItem> files && files.Count > 0)
             {
-                _ = OpenFilesFromAssociationAsync(files);
+                App.PendingFileActivation = files;
+                App.PendingPhotoCollection = null;
+                App.PendingPhotoStart = null;
+                App.PendingPlayerItem = null;
+                App.PendingExternalNotice = null;
+            }
+            // 接管离开旧页面期间完成的外部打开结果 / 提示。
+            RestorePendingExternalPresentation();
+            ShowPendingExternalNotice();
+            TryStartPendingFileActivation();
+        }
+
+        /// <summary>
+        /// 文件关联入口：与拖拽共用验证与打开管线，并带重入保护。
+        /// </summary>
+        private async System.Threading.Tasks.Task HandleExternalItemsAsync(
+            IReadOnlyList<IStorageItem> items,
+            bool importToLibrary,
+            string source)
+        {
+            if (_isProcessingExternalItems)
+            {
+                return;
+            }
+            _isProcessingExternalItems = true;
+            try
+            {
+                await ProcessExternalItemsAsync(items, importToLibrary, source);
+            }
+            finally
+            {
+                _isProcessingExternalItems = false;
+                TryStartPendingFileActivation();
             }
         }
 
-        private async System.Threading.Tasks.Task OpenFilesFromAssociationAsync(
-            IReadOnlyList<IStorageItem> files)
+        /// <summary>
+        /// 页面已加载且处于活动状态时，开始处理文件关联暂存的外部文件。
+        /// </summary>
+        private void TryStartPendingFileActivation()
         {
+            if (!_isPageActive || !_isPageLoaded || _isProcessingExternalItems)
+            {
+                return;
+            }
+            var files = App.PendingFileActivation;
+            App.PendingFileActivation = null;
+            if (files == null || files.Count == 0)
+            {
+                return;
+            }
+            _ = HandleExternalItemsAsync(files, importToLibrary: false, source: "FILE");
+        }
+
+        private void RestorePendingExternalPresentation()
+        {
+            if (!_isPageActive)
+            {
+                return;
+            }
+
+            var pendingPhotos = App.PendingPhotoCollection;
+            var photoStart = App.PendingPhotoStart;
+            App.PendingPhotoCollection = null;
+            App.PendingPhotoStart = null;
+            if (pendingPhotos != null && pendingPhotos.Count > 0)
+            {
+                OnPhotoCollectionRequested(this, pendingPhotos, photoStart ?? pendingPhotos[0]);
+            }
+
+            var pendingPlayer = App.PendingPlayerItem;
+            App.PendingPlayerItem = null;
+            if (pendingPlayer != null)
+            {
+                // 只有播放器仍停在这次外部打开的项目上时才恢复播放界面，
+                // 避免页面离开后用户又打开了其他媒体时被旧请求覆盖。
+                var current = _playback.CurrentItem;
+                if (current != null
+                    && (ReferenceEquals(current, pendingPlayer)
+                        || (current.Kind == pendingPlayer.Kind
+                            && !string.IsNullOrEmpty(current.Path)
+                            && !string.IsNullOrEmpty(pendingPlayer.Path)
+                            && string.Equals(current.Path, pendingPlayer.Path, StringComparison.OrdinalIgnoreCase))))
+                {
+                    OnPlayerRequested(this, current);
+                }
+            }
+        }
+
+        private void ShowPendingExternalNotice()
+        {
+            if (!_isPageActive || string.IsNullOrEmpty(App.PendingExternalNotice))
+            {
+                return;
+            }
+            string notice = App.PendingExternalNotice;
+            double seconds = App.PendingExternalNoticeSeconds;
+            App.PendingExternalNotice = null;
+            App.PendingExternalNoticeSeconds = 0;
+            ShowDropNotice(notice, seconds);
+        }
+
+        private void ShowExternalNotice(string message, double autoHideSeconds)
+        {
+            if (string.IsNullOrEmpty(message)) return;
+            if (!_isPageActive)
+            {
+                // 页面已离开：暂存提示，等主页重新激活时再显示。
+                App.PendingExternalNotice = message;
+                App.PendingExternalNoticeSeconds = autoHideSeconds;
+                return;
+            }
+            ShowDropNotice(message, autoHideSeconds);
+        }
+
+        private void OnPendingExternalPresentationAvailable()
+        {
+            if (!_isPageActive) return;
+            RestorePendingExternalPresentation();
+            ShowPendingExternalNotice();
+        }
+
+        /// <summary>
+        /// 拖拽 / 文件关联共用：先验证再按类型打开，并显示进度与拒绝原因。
+        /// 调用方需保证已占用 _isProcessingExternalItems。
+        /// </summary>
+        private async System.Threading.Tasks.Task ProcessExternalItemsAsync(
+            IReadOnlyList<IStorageItem> items,
+            bool importToLibrary,
+            string source)
+        {
+            bool isDrop = string.Equals(source, "DROP", StringComparison.OrdinalIgnoreCase);
             try
             {
-                var storageFiles = files.OfType<StorageFile>().ToList();
-                DebugLog.Write("FILE", $"file activation count={storageFiles.Count}");
-                foreach (var file in storageFiles)
+                DebugLog.Write(source, $"external open count={items?.Count ?? 0}, import={importToLibrary}");
+                Action<string> progress = isDrop
+                    ? new Action<string>(message => ShowDropNotice(message, 0))
+                    : null;
+                var result = await _viewModel.OpenExternalFilesAsync(items, importToLibrary, progress);
+                DebugLog.Write(source,
+                    $"valid={result.ValidCount}, opened={result.OpenedCount}, " +
+                    $"rejected={result.Rejections.Count}, folders={result.FolderCount}, " +
+                    $"ignoredOtherKinds={result.IgnoredOtherKindCount}, added={result.LibraryAddedCount}");
+
+                if (!_isPageActive && result.OpenedCount > 0 && result.OpenedStartItem != null)
                 {
-                    var kind = LibraryService.GetKind(file.FileType);
-                    if (kind == null)
+                    // 页面在验证期间被导航离开：灯箱 / 播放界面无法显示在旧页面上，
+                    // 暂存打开结果，等新主页激活时再恢复。
+                    if (result.OpenedKind == MediaKind.Photo)
                     {
-                        DebugLog.Write("FILE", $"unsupported file type {file.FileType}");
-                        continue;
+                        App.PendingPhotoCollection = new List<MediaItem>(result.OpenedItems);
+                        App.PendingPhotoStart = result.OpenedStartItem;
+                        App.PendingPlayerItem = null;
                     }
-                    var item = new MediaItem(file, kind.Value);
-                    await item.LoadPropertiesAsync();
-                    // 文件关联打开的文件不在库扫描流程里，必须显式加载封面 / 缩略图。
-                    await item.LoadThumbnailAsync();
-                    await _viewModel.OpenItemAsync(item);
+                    else
+                    {
+                        App.PendingPlayerItem = _playback.CurrentItem ?? result.OpenedStartItem;
+                        App.PendingPhotoCollection = null;
+                        App.PendingPhotoStart = null;
+                    }
+                }
+
+                bool hasProblem = result.OpenedCount == 0 || result.Rejections.Count > 0
+                    || result.FolderCount > 0 || result.IgnoredOtherKindCount > 0;
+                // 文件关联成功打开时保持静默，失败时仍显示拒绝原因；拖拽则始终给出结果反馈。
+                if (isDrop || hasProblem)
+                {
+                    string notice = BuildExternalOpenNotice(result, includeLibraryStatus: isDrop);
+                    if (!string.IsNullOrEmpty(notice))
+                    {
+                        ShowExternalNotice(notice, hasProblem ? 15 : 4);
+                    }
+                }
+
+                if (!_isPageActive)
+                {
+                    App.NotifyPendingExternalPresentation();
                 }
             }
             catch (Exception ex)
             {
-                DebugLog.Write("FILE", "open file activation failed: " + ex.Message);
+                DebugLog.Write(source, "external open failed: " + ex.Message);
+                ShowExternalNotice("处理外部文件失败：" + ex.Message, 15);
+                if (!_isPageActive)
+                {
+                    App.NotifyPendingExternalPresentation();
+                }
             }
+        }
+
+        private static string BuildExternalOpenNotice(ExternalOpenResult result, bool includeLibraryStatus)
+        {
+            if (result == null) return string.Empty;
+            var lines = new List<string>();
+            if (result.TotalFiles == 0 && result.FolderCount == 0)
+            {
+                return "没有可打开的文件。";
+            }
+
+            string kindName = result.OpenedKind == MediaKind.Audio ? "音频"
+                : result.OpenedKind == MediaKind.Video ? "视频"
+                : result.OpenedKind == MediaKind.Photo ? "图片" : "媒体";
+
+            if (result.OpenedCount > 0)
+            {
+                string head = result.OpenedCount == 1
+                    ? $"已打开{kindName}"
+                    : $"已打开 {result.OpenedCount} 个{kindName}文件";
+                if (includeLibraryStatus)
+                {
+                    if (result.ImportToLibrary)
+                    {
+                        head += result.LibraryAddedCount > 0
+                            ? $"，并加入媒体库（新增 {result.LibraryAddedCount} 个）"
+                            : "，有效文件已在媒体库中";
+                    }
+                    else
+                    {
+                        head += "（仅本次打开，未加入媒体库）";
+                    }
+                }
+                lines.Add(head + "。");
+
+                if (result.IgnoredOtherKindCount > 0)
+                {
+                    lines.Add(result.ImportToLibrary
+                        ? $"另有 {result.IgnoredOtherKindCount} 个其他类型的有效文件已加入媒体库，但未打开。"
+                        : $"另有 {result.IgnoredOtherKindCount} 个其他类型的有效文件未打开（本次未加入媒体库）。");
+                }
+            }
+            else
+            {
+                lines.Add("未打开任何文件。");
+            }
+
+            if (result.DuplicateCount > 0)
+            {
+                lines.Add($"已忽略 {result.DuplicateCount} 个重复文件。");
+            }
+
+            if (result.FolderCount > 0)
+            {
+                lines.Add($"已忽略 {result.FolderCount} 个文件夹（暂不支持拖入文件夹，请使用「导入文件夹」）。");
+            }
+
+            if (result.Rejections.Count > 0)
+            {
+                lines.Add($"已拒绝 {result.Rejections.Count} 个无法打开的文件：");
+                foreach (var rejection in result.Rejections.Take(5))
+                {
+                    lines.Add($"· {rejection.FileName}：{rejection.Reason}");
+                }
+                if (result.Rejections.Count > 5)
+                {
+                    lines.Add($"…另有 {result.Rejections.Count - 5} 个未列出");
+                }
+            }
+            return string.Join("\n", lines);
+        }
+
+        private void ShowDropNotice(string message, double autoHideSeconds)
+        {
+            if (string.IsNullOrEmpty(message)) return;
+            DropNoticeText.Text = message;
+            DropNotice.Visibility = Visibility.Visible;
+
+            _dropNoticeTimer?.Stop();
+            if (autoHideSeconds <= 0)
+            {
+                return;
+            }
+            if (_dropNoticeTimer == null)
+            {
+                _dropNoticeTimer = new DispatcherTimer();
+                _dropNoticeTimer.Tick += (s, e) => HideDropNotice();
+            }
+            _dropNoticeTimer.Interval = TimeSpan.FromSeconds(autoHideSeconds);
+            _dropNoticeTimer.Start();
+        }
+
+        private void HideDropNotice()
+        {
+            _dropNoticeTimer?.Stop();
+            DropNotice.Visibility = Visibility.Collapsed;
+        }
+
+        private void DropNotice_Tapped(object sender, TappedRoutedEventArgs e)
+        {
+            HideDropNotice();
+            e.Handled = true;
         }
 
         private void SubscribeViewModel()
         {
             _viewModel.PhotoRequested += OnPhotoRequested;
+            _viewModel.PhotoCollectionRequested += OnPhotoCollectionRequested;
             _viewModel.PlayerRequested += OnPlayerRequested;
             _viewModel.PropertyChanged += ViewModel_PropertyChanged;
+            App.PendingExternalPresentationAvailable += OnPendingExternalPresentationAvailable;
             // 队列自动换曲 / 播放列表点播时同步视频画面与音乐面板。
             _playback.ItemChanged += OnPlaybackItemSurfaceChanged;
             // 播放状态变化时决定是否保持屏幕常亮（视频 / 幻灯片）。
@@ -223,8 +506,10 @@ namespace HyperMedia_Lite
         private void UnsubscribeViewModel()
         {
             _viewModel.PhotoRequested -= OnPhotoRequested;
+            _viewModel.PhotoCollectionRequested -= OnPhotoCollectionRequested;
             _viewModel.PlayerRequested -= OnPlayerRequested;
             _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
+            App.PendingExternalPresentationAvailable -= OnPendingExternalPresentationAvailable;
             _playback.ItemChanged -= OnPlaybackItemSurfaceChanged;
             _playback.StateChanged -= OnPlaybackStateChangedForDisplay;
             Windows.UI.Core.SystemNavigationManager.GetForCurrentView().BackRequested -= OnBackRequested;
@@ -235,6 +520,7 @@ namespace HyperMedia_Lite
 
         protected override void OnNavigatedFrom(NavigationEventArgs e)
         {
+            _isPageActive = false;
             // 视图模型是全局共享的，离开页面时解除订阅，避免返回后重复注册。
             UnsubscribeViewModel();
             PrintService.Unregister();
@@ -839,6 +1125,17 @@ namespace HyperMedia_Lite
         {
             bool isVideo = item != null && item.Kind == MediaKind.Video;
 
+            // 拖入音频 / 视频时可能正停留在图片灯箱或歌词选择面板上，先收起这些覆盖层，
+            // 确保播放界面显示在最上层。
+            if (PhotoOverlay.Visibility == Visibility.Visible)
+            {
+                ClosePhotoOverlay();
+            }
+            if (LyricPickerOverlay.Visibility == Visibility.Visible)
+            {
+                LyricPickerService.RequestCancel();
+            }
+
             VideoCodecWarning.Visibility = Visibility.Collapsed;
             _videoProbeTimer?.Stop();
             _videoProbeTimer = null;
@@ -1109,6 +1406,13 @@ namespace HyperMedia_Lite
             {
                 UpdateTitleBarAppearance();
             }
+            if (e.PropertyName == nameof(MainViewModel.IsHomeVisible) && _viewModel.IsHomeVisible)
+            {
+                // 切回主页时 HomeScrollViewer 才重新参与布局，布局完成后再按实际宽度校正一次，
+                // 避免旋屏 / 调整窗口发生在其他页面时主页宽度停留在旧值。
+                _ = Dispatcher.RunAsync(Windows.UI.Core.CoreDispatcherPriority.Low,
+                    () => UpdateHomeLayoutFromViewport());
+            }
             // 逐字点亮由 LyricWord.IsSung 通过绑定驱动，不在此处操作 Inlines。
         }
 
@@ -1175,8 +1479,11 @@ namespace HyperMedia_Lite
 
         private void OnWindowSizeChanged(object sender, Windows.UI.Core.WindowSizeChangedEventArgs e)
         {
-            _viewModel.IsCompact = Window.Current.Bounds.Width < 641;
-            ApplyNavRailLayout();
+            // 事件参数里的 e.Size 就是本次新窗口尺寸；Windows 10 Mobile 旋屏时
+            // Window.Current.Bounds 可能尚未同步，优先使用 e.Size 计算导航栏与主页布局。
+            double windowWidth = e.Size.Width > 0 ? e.Size.Width : Window.Current.Bounds.Width;
+            _viewModel.IsCompact = windowWidth < 641;
+            ApplyNavRailLayout(windowWidth);
             ApplyMiniPlayerLayout();
             ApplyNowPlayingLayout();
         }
@@ -1355,11 +1662,13 @@ namespace HyperMedia_Lite
         /// 按设置决定左侧导航栏显示 / 收起；收起时在内容区标题旁补一个汉堡按钮，
         /// 用来打开带文字的完整导航面板。
         /// </summary>
-        private void ApplyNavRailLayout()
+        private void ApplyNavRailLayout(double? windowWidthOverride = null)
         {
             try
             {
-                double windowWidth = Window.Current.Bounds.Width;
+                double windowWidth = windowWidthOverride.HasValue && windowWidthOverride.Value > 0
+                    ? windowWidthOverride.Value
+                    : Window.Current.Bounds.Width;
                 bool collapsed = NavRailSettings.IsCollapsed(
                     NavRailSettings.Mode, windowWidth, UwpCompat.IsMobile);
                 double railWidth = collapsed ? 0 : 72;
@@ -1370,11 +1679,63 @@ namespace HyperMedia_Lite
                 _viewModel.UpdateHomeLayoutWidth(windowWidth, railWidth);
                 // 非主页卡片网格（专辑 / 歌手 / 媒体 / 播放列表）按可用宽度与紧凑模式同步列宽。
                 LibraryCardSettings.UpdateLayoutWidth(windowWidth, railWidth);
+                // 主页已测量时以 HomeScrollViewer 的实际宽度为准，覆盖上面的窗口宽度估算。
+                UpdateHomeLayoutFromViewport();
 
                 if (collapsed && MenuOverlay.Visibility == Visibility.Visible)
                 {
                     CloseMenu();
                 }
+            }
+            catch { }
+        }
+
+        private void OnHomeScrollViewerPaddingChanged(DependencyObject sender, DependencyProperty dp)
+        {
+            UpdateHomeLayoutFromViewport();
+        }
+
+        private void HomeScrollViewer_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            UpdateHomeLayoutFromViewport(e.NewSize.Width);
+        }
+
+        /// <summary>
+        /// 与 VisualState 中 HomeScrollViewer.Padding 的左右合计保持一致：
+        /// Tiny 12+12、Narrow 16+16、Medium / Wide 28+28。
+        /// </summary>
+        private static double HomeHorizontalPaddingForWidth(double width)
+        {
+            if (width < 420) return 24;
+            if (width < 641) return 32;
+            return 56;
+        }
+
+        /// <summary>
+        /// 按主页滚动区的实际宽度与水平内边距重算主页内容 / 卡片宽度。
+        /// Windows 10 Mobile 横屏旋转时 Window.Current.Bounds 可能滞后于实际布局，
+        /// 而 ScrollViewer 的 SizeChanged 与实际宽度始终来自已完成的布局，
+        /// 因此用它计算可保证卡片在任何旋屏 / 视觉状态切换后都不会超出可视区域。
+        /// </summary>
+        private void UpdateHomeLayoutFromViewport(double? viewportWidthOverride = null)
+        {
+            try
+            {
+                if (HomeScrollViewer == null)
+                {
+                    return;
+                }
+                double viewportWidth = viewportWidthOverride ?? HomeScrollViewer.ActualWidth;
+                if (viewportWidth <= 0 || double.IsNaN(viewportWidth) || double.IsInfinity(viewportWidth))
+                {
+                    return;
+                }
+                Thickness padding = HomeScrollViewer.Padding;
+                double actualPadding = (double.IsNaN(padding.Left) ? 0 : Math.Max(0, padding.Left))
+                    + (double.IsNaN(padding.Right) ? 0 : Math.Max(0, padding.Right));
+                // 视觉状态切换瞬间 Padding 可能尚未落到 ScrollViewer 上，取两者较大值更稳妥。
+                double horizontalPadding = Math.Max(actualPadding, HomeHorizontalPaddingForWidth(viewportWidth));
+                _viewModel.UpdateHomeLayoutForViewport(viewportWidth, horizontalPadding);
             }
             catch { }
         }
@@ -1537,34 +1898,64 @@ namespace HyperMedia_Lite
         {
             try
             {
-                e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
-                if (e.DataView != null && e.DataView.Contains(
-                    Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+                bool hasStorageItems = e.DataView != null && e.DataView.Contains(
+                    Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems);
+                bool allowsCopy = (e.AllowedOperations
+                    & Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy) != 0;
+                if (!hasStorageItems || !allowsCopy)
                 {
-                    e.DragUIOverride.IsCaptionVisible = true;
-                    e.DragUIOverride.Caption = "导入到媒体库";
+                    e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.None;
+                    e.Handled = true;
+                    return;
                 }
+
+                e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
+                e.DragUIOverride.IsCaptionVisible = true;
+                e.DragUIOverride.Caption = _isProcessingExternalItems
+                    ? "正在处理上一批拖入的文件…"
+                    : DragDropSettings.ImportToLibrary
+                        ? "打开支持的媒体并加入媒体库"
+                        : "打开支持的媒体（不加入媒体库）";
+                e.Handled = true;
             }
             catch { }
         }
 
         private async void RootGrid_Drop(object sender, Windows.UI.Xaml.DragEventArgs e)
         {
+            e.Handled = true;
+            if (_isProcessingExternalItems)
+            {
+                ShowDropNotice("正在处理上一批拖入的文件，请稍候。", 4);
+                return;
+            }
+            if (e.DataView == null ||
+                !e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+            {
+                return;
+            }
+
+            // 在等待 GetStorageItemsAsync 之前就占用处理状态，防止连续两次 Drop 并发进入。
+            _isProcessingExternalItems = true;
             try
             {
-                if (e.DataView == null ||
-                    !e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+                var items = await e.DataView.GetStorageItemsAsync();
+                if (items == null || items.Count == 0)
                 {
                     return;
                 }
-                var items = await e.DataView.GetStorageItemsAsync();
-                var files = items.OfType<Windows.Storage.StorageFile>().ToList();
-                if (files.Count > 0)
-                {
-                    await _viewModel.ImportDroppedFilesAsync(files);
-                }
+                await ProcessExternalItemsAsync(items, DragDropSettings.ImportToLibrary, source: "DROP");
             }
-            catch { }
+            catch (Exception ex)
+            {
+                DebugLog.Write("DROP", "drop handling failed: " + ex.Message);
+                ShowDropNotice("处理拖入文件失败：" + ex.Message, 15);
+            }
+            finally
+            {
+                _isProcessingExternalItems = false;
+                TryStartPendingFileActivation();
+            }
         }
 
         private void Metadata_Click(object sender, RoutedEventArgs e)
@@ -1772,6 +2163,22 @@ namespace HyperMedia_Lite
                 _photoItems = new List<MediaItem> { item };
                 _photoIndex = 0;
             }
+            ShowPhotoOverlay();
+        }
+
+        private void OnPhotoCollectionRequested(
+            object sender, IReadOnlyList<MediaItem> items, MediaItem startItem)
+        {
+            if (items == null || items.Count == 0) return;
+            _photoItems = items.Where(i => i != null && i.Kind == MediaKind.Photo).ToList();
+            if (_photoItems.Count == 0) return;
+            _photoIndex = _photoItems.IndexOf(startItem);
+            if (_photoIndex < 0) _photoIndex = 0;
+            ShowPhotoOverlay();
+        }
+
+        private void ShowPhotoOverlay()
+        {
             PhotoOverlay.Visibility = Visibility.Visible;
             UpdateTitleBarAppearance();
             Filmstrip.ItemsSource = _photoItems;

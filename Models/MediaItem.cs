@@ -168,6 +168,21 @@ namespace HyperMedia_Lite.Models
             if (!string.IsNullOrEmpty(subtitle)) Subtitle = subtitle;
         }
 
+        /// <summary>
+        /// 扫描得到的真实条目接管主页缓存占位条目的文案与缩略图，
+        /// 避免主页卡片在属性加载完成前回退为文件名、或从有图闪回占位首字母。
+        /// </summary>
+        public void AdoptFromCached(MediaItem cached)
+        {
+            if (cached == null || ReferenceEquals(cached, this)) return;
+            SetCachedTitle(cached.Title);
+            SetCachedSubtitle(cached.Subtitle);
+            if (Thumbnail == null && cached.Thumbnail != null)
+            {
+                Thumbnail = cached.Thumbnail;
+            }
+        }
+
         public MediaItem(StorageFile file, MediaKind kind)
         {
             File = file ?? throw new ArgumentNullException(nameof(file));
@@ -234,10 +249,31 @@ namespace HyperMedia_Lite.Models
             }
         }
 
+        /// <summary>列表 / 卡片缩略图的解码尺寸（足够 64~96px 卡片在高 DPI 下清晰）。</summary>
+        public const int ThumbnailSize = 240;
+
         /// <summary>
         /// 读取系统缩略图（音乐封面 / 视频首帧 / 图片预览）。
         /// </summary>
         public async Task LoadThumbnailAsync()
+        {
+            var image = await LoadImageAsync(ThumbnailSize);
+            if (image != null)
+            {
+                Thumbnail = image;
+            }
+        }
+
+        /// <summary>
+        /// 加载较高分辨率的封面，供正在播放界面使用。
+        /// 不写入 <see cref="Thumbnail"/>，避免列表 / 卡片缩略图跟着变大、拖慢加载并占用更多内存。
+        /// </summary>
+        public Task<BitmapImage> LoadCoverAsync(int size)
+        {
+            return LoadImageAsync(size > 0 ? size : ThumbnailSize);
+        }
+
+        private async Task<BitmapImage> LoadImageAsync(int size)
         {
             try
             {
@@ -245,20 +281,20 @@ namespace HyperMedia_Lite.Models
                 var overrideImage = await Services.CoverOverrideService.TryLoadAsync(this);
                 if (overrideImage != null)
                 {
-                    Thumbnail = overrideImage;
-                    return;
+                    return overrideImage;
                 }
 
                 // 统一使用 SingleItem：保留原图宽高比、不裁剪。
                 // PicturesView / VideosView 会被系统先裁成约 3:2，MusicView 会裁成正方形，
                 // 导致非该比例的图片无论界面怎么缩放都显示不完整。
-                using (var stream = await File.GetThumbnailAsync(ThumbnailMode.SingleItem, 240, ThumbnailOptions.ResizeThumbnail))
+                using (var stream = await File.GetThumbnailAsync(
+                    ThumbnailMode.SingleItem, (uint)size, ThumbnailOptions.ResizeThumbnail))
                 {
                     if (stream != null && stream.Size > 0)
                     {
                         var image = new BitmapImage();
                         await image.SetSourceAsync(stream);
-                        Thumbnail = image;
+                        return image;
                     }
                 }
             }
@@ -266,6 +302,7 @@ namespace HyperMedia_Lite.Models
             {
                 // 无缩略图时显示 FallbackBrush + 首字母。
             }
+            return null;
         }
 
         /// <summary>

@@ -317,6 +317,13 @@ namespace HyperMedia_Lite.Services
         /// </summary>
         public async System.Threading.Tasks.Task PlayQueueAsync(IEnumerable<MediaItem> items, MediaItem startItem)
         {
+            var currentBefore = CurrentItem;
+            bool keepCurrentSource = currentBefore != null && startItem != null
+                && (ReferenceEquals(currentBefore, startItem)
+                    || (currentBefore.Kind == startItem.Kind
+                        && !string.IsNullOrEmpty(currentBefore.Path)
+                        && string.Equals(currentBefore.Path, startItem.Path, StringComparison.OrdinalIgnoreCase)));
+
             Queue.Clear();
             foreach (var item in items)
             {
@@ -327,6 +334,20 @@ namespace HyperMedia_Lite.Services
             if (CurrentIndex < 0 && Queue.Count > 0)
             {
                 CurrentIndex = 0;
+            }
+            if (keepCurrentSource && CurrentIndex >= 0)
+            {
+                // 队列里换成当前正在使用的实例，避免给 MediaPlayer.Source 重复赋同一个文件。
+                Queue[CurrentIndex] = currentBefore;
+            }
+            RefreshQueueFlags();
+
+            if (keepCurrentSource && CurrentItem == currentBefore)
+            {
+                // 重复给 MediaPlayer.Source 赋同一个文件可能抛异常；只更新队列并保持当前播放。
+                RaiseItemChanged();
+                RaiseStateChanged();
+                return;
             }
 
             await LoadCurrentAsync();

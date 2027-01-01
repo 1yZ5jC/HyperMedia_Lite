@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Windows.Storage;
 using Windows.UI;
@@ -42,6 +43,32 @@ namespace HyperMedia_Lite.ViewModels
 
     public delegate void MediaItemEventHandler(object sender, MediaItem item);
 
+    public delegate void MediaCollectionEventHandler(object sender, IReadOnlyList<MediaItem> items, MediaItem startItem);
+
+    /// <summary>被拒绝的外部文件及原因。</summary>
+    public sealed class ExternalOpenRejection
+    {
+        public string FileName { get; set; }
+        public string Reason { get; set; }
+    }
+
+    /// <summary>一次外部文件（拖拽 / 文件关联）验证与打开的结果汇总。</summary>
+    public sealed class ExternalOpenResult
+    {
+        public int TotalFiles { get; set; }
+        public int FolderCount { get; set; }
+        public int ValidCount { get; set; }
+        public int OpenedCount { get; set; }
+        public int IgnoredOtherKindCount { get; set; }
+        public int DuplicateCount { get; set; }
+        public int LibraryAddedCount { get; set; }
+        public bool ImportToLibrary { get; set; }
+        public MediaKind? OpenedKind { get; set; }
+        public MediaItem OpenedStartItem { get; set; }
+        public List<MediaItem> OpenedItems { get; } = new List<MediaItem>();
+        public List<ExternalOpenRejection> Rejections { get; } = new List<ExternalOpenRejection>();
+    }
+
     /// <summary>
     /// 主视图模型：导航、搜索、专辑/歌手/歌曲视图、收藏、排序，以及播放状态转发。
     /// </summary>
@@ -73,6 +100,11 @@ namespace HyperMedia_Lite.ViewModels
             }
         }
         private readonly List<MediaItem> _allItems = new List<MediaItem>();
+        // 本次会话内新入库的条目（外部拖入 / 选择器导入）：扫描刷新重建 _allItems 时重新并入，
+        // 避免刷新期间或访问权限写入失败时条目被清掉；失效时由 RemoveFromLibrary / 清除访问权限移除。
+        private readonly List<MediaItem> _sessionImportedItems = new List<MediaItem>();
+        private bool _isRefreshing;
+        private Task _activeRefreshTask;
 
         private NavTarget _currentNav = NavTarget.Home;
         private SortMode _sortMode = SortMode.Title;
@@ -90,7 +122,7 @@ namespace HyperMedia_Lite.ViewModels
         private string _artistFilter = string.Empty;
         private string _statusMessage = string.Empty;
         private bool _isLoading;
-        private bool _isInitialized;
+        private Task _initializeTask;
 
         private IReadOnlyList<LyricLine> _lyrics = new List<LyricLine>();
         private IReadOnlyList<SubtitleLine> _subtitles = new List<SubtitleLine>();
@@ -117,8 +149,15 @@ namespace HyperMedia_Lite.ViewModels
         public bool HasHomeFavorites => HomeFavorites.Count > 0;
         public bool HasHomeNew => HomeNew.Count > 0;
 
+        private const double HomeMaxContentWidth = 1200;
+        private const double HomeMinContentWidth = 160;
+        private const double HomeTwoColumnThreshold = 760;
+        // 与 LibraryCardSettings 一致，为可能占位的竖向滚动条预留约 17px，
+        // 避免内容刚好铺满可视宽度时被滚动条挤出边界。
+        private const double HomeScrollbarAllowance = 17;
+
         private double _homeContentWidth = 1200;
-        /// <summary>主页内容区固定宽度：导航 72 + 内边距 56 + 滚动条 17 已扣除，最大 1200。</summary>
+        /// <summary>主页内容区宽度：由主页滚动区实际可视宽度扣除内边距与滚动条预留后得到，最大 1200。</summary>
         public double HomeContentWidth
         {
             get => _homeContentWidth;
@@ -133,19 +172,79 @@ namespace HyperMedia_Lite.ViewModels
             private set => SetProperty(ref _homeItemWidth, value);
         }
 
-        /// <summary>按窗口宽度与导航栏实际占用宽度决定内容区宽度和卡片列数，避免布局反馈循环。</summary>
+        /// <summary>
+        /// 启动早期（主页尚未完成布局测量）按窗口宽度与导航栏实际占用宽度估算，
+        /// 页面加载 / 旋屏后由 <see cref="UpdateHomeLayoutForViewport"/> 按实际宽度校正。
+        /// </summary>
         public void UpdateHomeLayoutWidth(double windowWidth, double navRailWidth = 72)
         {
-            // 内容区 = 窗口 - 导航栏 - 滚动区左右内边距（56）- 滚动条（约 17）。
-            double content = Math.Min(1200, Math.Max(160, windowWidth - navRailWidth - 73));
-            HomeContentWidth = content;
-            // 760 以下放不下两张卡片，改为一列；间距由 ListViewItem 的 Margin 提供。
-            HomeItemWidth = content >= 760 ? Math.Max(240, content / 2) : content;
+            double viewportWidth = Math.Max(0, windowWidth - navRailWidth);
+            ApplyHomeLayout(viewportWidth, HomeHorizontalPaddingForWidth(windowWidth), HomeScrollbarAllowance);
         }
 
-        public string HomeStatsText => $"音乐 {_allItems.Count(i => i.Kind == MediaKind.Audio)} · " +
-            $"视频 {_allItems.Count(i => i.Kind == MediaKind.Video)} · " +
-            $"图片 {_allItems.Count(i => i.Kind == MediaKind.Photo)}";
+        /// <summary>
+        /// 按主页滚动区域的实际宽度与当前水平内边距计算内容宽度与卡片列宽。
+        /// 实际宽度已排除导航栏，并随旋屏 / 视觉状态实时更新，不依赖可能滞后于布局的
+        /// Window.Current.Bounds；Windows 10 Mobile 横屏等场景下也能保证卡片不超出可视区域。
+        /// </summary>
+        public void UpdateHomeLayoutForViewport(double viewportWidth, double horizontalPadding,
+            double scrollbarAllowance = HomeScrollbarAllowance)
+        {
+            if (double.IsNaN(viewportWidth) || double.IsInfinity(viewportWidth) || viewportWidth <= 0)
+            {
+                return;
+            }
+            if (double.IsNaN(horizontalPadding) || horizontalPadding < 0) horizontalPadding = 0;
+            if (double.IsNaN(scrollbarAllowance) || scrollbarAllowance < 0) scrollbarAllowance = 0;
+            ApplyHomeLayout(viewportWidth, horizontalPadding, scrollbarAllowance);
+        }
+
+        /// <summary>与 MainPage 各档 VisualState 中 HomeScrollViewer.Padding 的左右合计保持一致。</summary>
+        private static double HomeHorizontalPaddingForWidth(double width)
+        {
+            if (width < 420) return 24;   // Tiny：12 + 12
+            if (width < 641) return 32;   // Narrow：16 + 16
+            return 56;                    // Medium / Wide：28 + 28
+        }
+
+        private void ApplyHomeLayout(double viewportWidth, double horizontalPadding, double scrollbarAllowance)
+        {
+            double visible = Math.Max(0, viewportWidth - horizontalPadding);
+            double available = Math.Max(0, visible - scrollbarAllowance);
+            // 常规窗口扣除滚动条预留；极窄到不足 160 时以实际可视宽度为准，任何情况下都不超过可视区域。
+            double content = Math.Min(HomeMaxContentWidth,
+                Math.Max(Math.Min(HomeMinContentWidth, visible), available));
+            HomeContentWidth = content;
+            // 760 以下放不下两张卡片，改为一列；间距由 ListViewItem 的 Margin 提供。
+            HomeItemWidth = content >= HomeTwoColumnThreshold ? Math.Max(240, content / 2) : content;
+        }
+
+        private int _homeAudioCount;
+        private int _homeVideoCount;
+        private int _homePhotoCount;
+
+        public string HomeStatsText => $"音乐 {_homeAudioCount} · 视频 {_homeVideoCount} · 图片 {_homePhotoCount}";
+
+        /// <summary>媒体库变化时一次性统计数量，避免每次绑定读取都遍历全库三次。</summary>
+        private void UpdateHomeStats()
+        {
+            int audio = 0, video = 0, photo = 0;
+            foreach (var item in _allItems)
+            {
+                if (item == null) continue;
+                if (item.Kind == MediaKind.Audio) audio++;
+                else if (item.Kind == MediaKind.Video) video++;
+                else if (item.Kind == MediaKind.Photo) photo++;
+            }
+            if (audio == _homeAudioCount && video == _homeVideoCount && photo == _homePhotoCount)
+            {
+                return;
+            }
+            _homeAudioCount = audio;
+            _homeVideoCount = video;
+            _homePhotoCount = photo;
+            OnPropertyChanged(nameof(HomeStatsText));
+        }
 
         private bool _isMultiSelect;
         public bool IsMultiSelect
@@ -313,6 +412,9 @@ namespace HyperMedia_Lite.ViewModels
         public RelayCommand RemoveSelectedItemsFromQueueCommand { get; }
 
         public event MediaItemEventHandler PhotoRequested;
+
+        /// <summary>外部文件 / 显式图片集合打开灯箱：直接提供图集，不依赖当前媒体库视图。</summary>
+        public event MediaCollectionEventHandler PhotoCollectionRequested;
 
         public MainViewModel()
         {
@@ -541,20 +643,29 @@ namespace HyperMedia_Lite.ViewModels
 
         public event MediaItemEventHandler PlayerRequested;
 
-        public async Task InitializeAsync()
+        /// <summary>
+        /// 启动初始化。多次调用共享同一任务，避免页面重建后第二次调用在首次初始化尚未完成时提前返回。
+        /// </summary>
+        public Task InitializeAsync()
         {
-            if (_isInitialized)
+            if (_initializeTask != null)
             {
-                return;
+                return _initializeTask;
             }
-            _isInitialized = true;
+            _initializeTask = InitializeCoreAsync();
+            return _initializeTask;
+        }
+
+        private async Task InitializeCoreAsync()
+        {
             await _playlists.LoadAsync();
             await RefreshPlaylistsAsync();
-            // 启动即恢复图片磁贴：媒体库扫描（移动端可达数分钟）之前就先把磁贴推出去，
-            // 不等扫描，也不等用户离开前台。有缓存/紧急图时零解码立即生效。
-            await PushStartupTileAsync();
-            // 先用本地缓存渲染主页，扫描完成后再替换为真实数据。
+            // 先用本地缓存渲染主页（条目立即就绪，缩略图后台补齐），不再被磁贴推送阻塞；
+            // 扫描完成后再替换为真实数据。
             await LoadHomeCacheAsync();
+            // 启动即恢复图片磁贴：仍早于媒体库扫描（移动端可达数分钟）推送，
+            // 保留“图片磁贴不等整库扫描”的语义；有缓存/紧急图时零解码立即生效。
+            await PushStartupTileAsync();
             await RefreshAsync();
             // 启动后停留主页，不再强制跳到音乐的专辑页。
             Select(NavTarget.Home);
@@ -585,7 +696,7 @@ namespace HyperMedia_Lite.ViewModels
 
         private void BuildNavItems()
         {
-            NavItems.Add(new NavItem(NavTarget.Home, "\uE80F", "主页"));
+            NavItems.Add(new NavItem(NavTarget.Home, "\uE80F", "主页") { IsSelected = true });
             NavItems.Add(new NavItem(NavTarget.Music, "\uE8D6", "音乐"));
             NavItems.Add(new NavItem(NavTarget.Recent, "\uE8B2", "最近添加"));
             NavItems.Add(new NavItem(NavTarget.Stats, "\uE8A5", "统计"));
@@ -643,17 +754,42 @@ namespace HyperMedia_Lite.ViewModels
             ApplicationData.Current.LocalSettings.Values[FavoriteTimesKey] = string.Join("\n", lines);
         }
 
-        public async Task RefreshAsync()
+        /// <summary>
+        /// 重新扫描媒体库。若已有扫描在进行，返回同一任务，调用方可等待其完成而不会并发重建列表。
+        /// </summary>
+        public Task RefreshAsync()
+        {
+            if (_isRefreshing)
+            {
+                return _activeRefreshTask ?? Task.CompletedTask;
+            }
+            _isRefreshing = true;
+            _activeRefreshTask = RefreshCoreAsync();
+            return _activeRefreshTask;
+        }
+
+        private async Task RefreshCoreAsync()
         {
             IsLoading = true;
             StatusMessage = "正在读取媒体…";
             try
             {
-                var saved = await _library.RestoreAsync();
+                // 记录主页缓存占位条目，扫描后由真实条目接管其文案与缩略图。
+                var homePlaceholders = new Dictionary<string, MediaItem>(StringComparer.OrdinalIgnoreCase);
+                CollectHomePlaceholders(homePlaceholders, HomeRecent);
+                CollectHomePlaceholders(homePlaceholders, HomeTop);
+                CollectHomePlaceholders(homePlaceholders, HomeFavorites);
+                CollectHomePlaceholders(homePlaceholders, HomeNew);
+                CollectHomePlaceholders(homePlaceholders, _recentPlayed);
 
-                // 图片库最先扫描：图片磁贴只依赖图片文件，
-                // 移动端音乐库扫描可能耗时数分钟，磁贴不应等整库就绪才开始工作。
-                var photos = await _library.ScanPicturesAsync();
+                // 恢复已授权文件 / 文件夹、图片库、音乐 / 视频库并行扫描；
+                // 图片与恢复结果先就绪后立即合并并推送图片磁贴，不等音乐 / 视频库。
+                var restoreTask = _library.RestoreAsync();
+                var photosTask = _library.ScanPicturesAsync();
+                var librariesTask = _library.ScanLibrariesAsync();
+
+                var saved = await restoreTask;
+                var photos = await photosTask;
 
                 var merged = new List<MediaItem>();
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -664,6 +800,7 @@ namespace HyperMedia_Lite.ViewModels
                         merged.Add(item);
                     }
                 }
+                AppendSessionImports(merged, seen);
 
                 // 图片文件一就绪就先填充媒体库并推送图片磁贴（此时尚未扫描音乐/视频）。
                 _allItems.Clear();
@@ -674,8 +811,8 @@ namespace HyperMedia_Lite.ViewModels
                 }
                 ScheduleTileRefreshAfterLibraryLoaded();
 
-                // 再扫描音乐 / 视频库，合并进同一份媒体库列表。
-                var scanned = await _library.ScanLibrariesAsync();
+                // 音乐 / 视频库扫描已在后台并行启动，这里等待并合并进同一份媒体库列表。
+                var scanned = await librariesTask;
                 foreach (var item in scanned)
                 {
                     if (seen.Add(item.Path))
@@ -683,16 +820,20 @@ namespace HyperMedia_Lite.ViewModels
                         merged.Add(item);
                     }
                 }
+                AppendSessionImports(merged, seen);
                 _allItems.Clear();
                 _allItems.AddRange(merged);
                 foreach (var item in merged)
                 {
                     item.IsFavorite = _favorites.Contains(item.Path);
-                }
-
-                foreach (var item in merged)
-                {
-                    await item.LoadPropertiesAsync();
+                    // 播放统计先于系统属性应用，主页「常听」不必等属性加载完成。
+                    PlayStatsService.Apply(item);
+                    if (!string.IsNullOrEmpty(item.Path)
+                        && homePlaceholders.TryGetValue(item.Path, out var placeholder)
+                        && !ReferenceEquals(placeholder, item))
+                    {
+                        item.AdoptFromCached(placeholder);
+                    }
                 }
 
                 // 把主页缓存产生的占位实例替换为扫描出的真实实例（按路径匹配），
@@ -710,11 +851,11 @@ namespace HyperMedia_Lite.ViewModels
                         _recentPlayed.RemoveAt(i);
                     }
                 }
-                foreach (var item in _recentPlayed.Where(i => !i.HasThumbnail).Take(8).ToList())
-                {
-                    await item.LoadThumbnailAsync();
-                }
 
+                // 先渲染主页：标题 / 缩略图使用缓存占位，系统属性随后在后台限并发补齐，
+                // 不阻塞主页真实数据首显。
+                ApplyViews();
+                await LoadAllPropertiesAsync(merged);
                 ApplyViews();
             }
             catch (Exception ex)
@@ -723,6 +864,8 @@ namespace HyperMedia_Lite.ViewModels
             }
             finally
             {
+                _isRefreshing = false;
+                _activeRefreshTask = null;
                 IsLoading = false;
                 UpdateStatus();
                 UpdateNavCounts();
@@ -731,17 +874,74 @@ namespace HyperMedia_Lite.ViewModels
             // 不再等到属性加载与视图构建完成，移动端上图片磁贴可以提前数分钟可用。
         }
 
+        private void AppendSessionImports(List<MediaItem> merged, HashSet<string> seen)
+        {
+            foreach (var item in _sessionImportedItems)
+            {
+                if (item == null || string.IsNullOrEmpty(item.Path)) continue;
+                if (seen.Add(item.Path))
+                {
+                    merged.Add(item);
+                }
+            }
+        }
+
+        private static void CollectHomePlaceholders(
+            Dictionary<string, MediaItem> map, IEnumerable<MediaItem> items)
+        {
+            if (items == null) return;
+            foreach (var item in items)
+            {
+                if (item == null || string.IsNullOrEmpty(item.Path)) continue;
+                if (!map.TryGetValue(item.Path, out var existing)
+                    || (existing.Thumbnail == null && item.Thumbnail != null))
+                {
+                    map[item.Path] = item;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 限并发加载媒体项系统属性，避免大媒体库串行等待。
+        /// 使用固定数量的工作协程依次领取条目，避免为全库每项都创建等待信号量的任务。
+        /// &lt;/summary&gt;
+        private static async System.Threading.Tasks.Task LoadAllPropertiesAsync(List<MediaItem> items)
+        {
+            if (items == null || items.Count == 0) return;
+            int concurrency = Helpers.UwpCompat.IsMobile ? 3 : 6;
+            int workerCount = Math.Min(concurrency, items.Count);
+            var cursor = new int[1];
+            var workers = new List<System.Threading.Tasks.Task>(workerCount);
+            for (int i = 0; i < workerCount; i++)
+            {
+                workers.Add(LoadPropertiesWorkerAsync(items, cursor));
+            }
+            await System.Threading.Tasks.Task.WhenAll(workers);
+        }
+
+        private static async System.Threading.Tasks.Task LoadPropertiesWorkerAsync(List<MediaItem> items, int[] cursor)
+        {
+            while (true)
+            {
+                int index = System.Threading.Interlocked.Increment(ref cursor[0]) - 1;
+                if (index >= items.Count) return;
+                var item = items[index];
+                if (item == null) continue;
+                try
+                {
+                    await item.LoadPropertiesAsync();
+                }
+                catch
+                {
+                    // LoadPropertiesAsync 内部已兜底，这里防止单个条目中断整批。
+                }
+            }
+        }
+
         private async Task AddFilesAsync()
         {
             var added = await _library.PickFilesAsync();
             await MergeImportedAsync(added, "个媒体文件");
-        }
-
-        public async System.Threading.Tasks.Task ImportDroppedFilesAsync(
-            IEnumerable<Windows.Storage.StorageFile> files)
-        {
-            var added = await _library.ImportFilesAsync(files);
-            await MergeImportedAsync(added, "个拖入的媒体文件");
         }
 
         private async Task AddFolderAsync()
@@ -757,38 +957,363 @@ namespace HyperMedia_Lite.ViewModels
                 return;
             }
 
-            foreach (var item in added)
-            {
-                await item.LoadPropertiesAsync();
-                item.IsFavorite = _favorites.Contains(item.Path);
-                if (_allItems.All(x => !string.Equals(x.Path, item.Path, StringComparison.OrdinalIgnoreCase)))
-                {
-                    _allItems.Add(item);
-                }
-            }
-
-            ApplyViews();
-            UpdateNavCounts();
+            await MergeIntoLibraryAsync(added);
             StatusMessage = $"已添加 {added.Count} {unit}";
         }
 
-        private async Task LoadThumbnailsAsync()
+        private sealed class LibraryMergeResult
         {
-            foreach (var item in CurrentItems.Concat(Songs).Concat(Albums.Select(a => a.FirstItem).Where(i => i != null)).Distinct().ToList())
+            public List<MediaItem> Items { get; } = new List<MediaItem>();
+            public int AddedCount { get; set; }
+        }
+
+        /// <summary>
+        /// 把已通过验证的文件合并进媒体库；同一路径已有条目时返回库中实例，不创建重复卡片。
+        /// </summary>
+        private async Task<LibraryMergeResult> MergeIntoLibraryAsync(IEnumerable<MediaItem> incoming)
+        {
+            var result = new LibraryMergeResult();
+            bool changed = false;
+            foreach (var item in incoming)
             {
-                if (!item.HasThumbnail)
+                if (item?.File == null) continue;
+
+                var existing = FindLibraryItem(item.Path);
+                if (existing == null)
                 {
-                    await item.LoadThumbnailAsync();
+                    await item.LoadPropertiesAsync();
+                    // 读取属性期间刷新扫描或另一批拖入可能已加入同一路径，需要重新检查。
+                    existing = FindLibraryItem(item.Path);
+                }
+                if (existing != null)
+                {
+                    result.Items.Add(existing);
+                    continue;
                 }
 
-                foreach (var album in Albums.Where(a => a.FirstItem == item))
+                item.IsFavorite = _favorites.Contains(item.Path);
+                _allItems.Add(item);
+                _sessionImportedItems.Add(item);
+                result.Items.Add(item);
+                result.AddedCount++;
+                changed = true;
+            }
+
+            if (changed)
+            {
+                ApplyViews();
+                UpdateNavCounts();
+            }
+            return result;
+        }
+
+        private MediaItem FindLibraryItem(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            return _allItems.FirstOrDefault(x =>
+                string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// 判断两个媒体项是否指向同一文件：优先引用相等，其次比较非空路径；
+        /// 无路径的临时文件（部分拖拽 / 文件关联来源）回退到 StorageFile 比较。
+        /// </summary>
+        private static bool IsSameMedia(MediaItem left, MediaItem right)
+        {
+            if (left == null || right == null) return false;
+            if (ReferenceEquals(left, right)) return true;
+            if (left.Kind != right.Kind) return false;
+            if (!string.IsNullOrEmpty(left.Path) || !string.IsNullOrEmpty(right.Path))
+            {
+                return !string.IsNullOrEmpty(left.Path)
+                    && !string.IsNullOrEmpty(right.Path)
+                    && string.Equals(left.Path, right.Path, StringComparison.OrdinalIgnoreCase);
+            }
+            if (left.File == null || right.File == null) return false;
+            if (ReferenceEquals(left.File, right.File)) return true;
+            try
+            {
+                if (!Windows.Foundation.Metadata.ApiInformation.IsMethodPresent(
+                    "Windows.Storage.StorageFile", "IsEqual"))
                 {
-                    if (album.Thumbnail == null && item.Thumbnail != null)
+                    return false;
+                }
+                return left.File.IsEqual(right.File);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// 验证并按类型打开外部文件（拖拽 / 文件关联）。
+        /// 无效文件直接拒绝；有效文件按第一个有效项的类型分流：
+        /// 图片 → 显式灯箱图集；音频 / 视频 → 显式临时播放队列。
+        /// importToLibrary=true 时，有效文件才会写入 FutureAccessList 并合并进媒体库。
+        /// </summary>
+        public async Task<ExternalOpenResult> OpenExternalFilesAsync(
+            IReadOnlyList<IStorageItem> items,
+            bool importToLibrary,
+            Action<string> progress = null)
+        {
+            var result = new ExternalOpenResult { ImportToLibrary = importToLibrary };
+            if (items == null || items.Count == 0)
+            {
+                return result;
+            }
+
+            var files = new List<StorageFile>();
+            foreach (var item in items)
+            {
+                if (item is StorageFile file) files.Add(file);
+                else if (item is StorageFolder) result.FolderCount++;
+            }
+            result.TotalFiles = files.Count;
+
+            var validated = new List<MediaItem>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < files.Count; i++)
+            {
+                var file = files[i];
+                progress?.Invoke($"正在检查 {i + 1}/{files.Count}：{file.Name}");
+                var check = await MediaFileValidator.ValidateAsync(file);
+                if (!check.IsValid)
+                {
+                    string reason = string.IsNullOrEmpty(check.Error) ? "无法打开" : check.Error;
+                    result.Rejections.Add(new ExternalOpenRejection
                     {
-                        album.Thumbnail = item.Thumbnail;
+                        FileName = file.Name,
+                        Reason = reason
+                    });
+                    DebugLog.Write("DROP", $"rejected {file.Name}: {reason}");
+                    continue;
+                }
+
+                string key = string.IsNullOrEmpty(file.Path) ? file.Name : file.Path;
+                if (!seen.Add(key))
+                {
+                    result.DuplicateCount++;
+                    continue;
+                }
+                validated.Add(check.Item);
+            }
+
+            result.ValidCount = validated.Count;
+            if (validated.Count == 0)
+            {
+                return result;
+            }
+
+            List<MediaItem> usable;
+            if (importToLibrary)
+            {
+                // 只把验证通过的文件写入持久访问列表与媒体库。
+                _library.RememberFiles(validated.Select(i => i.File));
+                var merge = await MergeIntoLibraryAsync(validated);
+                usable = merge.Items;
+                result.LibraryAddedCount = merge.AddedCount;
+            }
+            else
+            {
+                // 仅本次打开：不写入 FutureAccessList、不写入媒体库；
+                // 已在库中的文件仍复用库条目，避免同一文件出现两个实例。
+                usable = new List<MediaItem>();
+                foreach (var item in validated)
+                {
+                    var existing = FindLibraryItem(item.Path);
+                    if (existing != null)
+                    {
+                        usable.Add(existing);
+                    }
+                    else
+                    {
+                        await item.LoadPropertiesAsync();
+                        usable.Add(item);
                     }
                 }
+            }
+
+            var first = usable[0];
+            var openedItems = usable.Where(i => i.Kind == first.Kind).ToList();
+            result.OpenedKind = first.Kind;
+            result.OpenedCount = openedItems.Count;
+            result.IgnoredOtherKindCount = usable.Count - openedItems.Count;
+            result.OpenedStartItem = first;
+            result.OpenedItems.AddRange(openedItems);
+
+            // 文件关联 / 临时打开的文件不在库扫描流程里，必须显式加载缩略图，
+            // 否则播放器封面与图片胶片条没有预览；首项等加载完再打开，其余顺序补齐。
+            if (!first.HasThumbnail)
+            {
+                await first.LoadThumbnailAsync();
+            }
+            if (openedItems.Count > 1)
+            {
+                _ = LoadExternalThumbnailsAsync(openedItems.Skip(1).ToList());
+            }
+
+            if (first.Kind == MediaKind.Photo)
+            {
+                PhotoCollectionRequested?.Invoke(this, openedItems, first);
+            }
+            else
+            {
+                await OpenPlaybackCollectionAsync(openedItems, first);
+            }
+            return result;
+        }
+
+        private static async Task LoadExternalThumbnailsAsync(List<MediaItem> items)
+        {
+            foreach (var item in items)
+            {
+                if (item == null || item.HasThumbnail) continue;
+                await item.LoadThumbnailAsync();
                 await Task.Yield();
+            }
+        }
+
+        /// <summary>
+        /// 用显式列表替换播放队列并开始播放；若起点仍是当前曲目，只更新队列而不重新赋值播放源。
+        /// </summary>
+        private async Task OpenPlaybackCollectionAsync(List<MediaItem> items, MediaItem start)
+        {
+            if (items == null || items.Count == 0) return;
+            if (start == null) start = items[0];
+
+            var current = _playback.CurrentItem;
+            if (current != null)
+            {
+                for (int i = 0; i < items.Count; i++)
+                {
+                    if (IsSameMedia(items[i], current))
+                    {
+                        if (IsSameMedia(start, current))
+                        {
+                            start = current;
+                        }
+                        items[i] = current;
+                    }
+                }
+            }
+
+            await _playback.PlayQueueAsync(items, start);
+            PlayerRequested?.Invoke(this, start);
+        }
+
+        private int _thumbnailLoadVersion;
+        private readonly HashSet<MediaItem> _visibleThumbnailInFlight = new HashSet<MediaItem>();
+
+        /// <summary>
+        /// 只为当前可见视图安排缩略图加载；新请求会使旧循环尽快停止，避免切页 / 刷新后
+        /// 仍按旧列表顺序加载全库缩略图。
+        /// </summary>
+        private void StartVisibleThumbnailLoad()
+        {
+            int version = ++_thumbnailLoadVersion;
+            _ = LoadVisibleThumbnailsAsync(version);
+        }
+
+        private List<MediaItem> CollectVisibleThumbnailItems()
+        {
+            var result = new List<MediaItem>();
+            var seen = new HashSet<MediaItem>();
+            Action<MediaItem> add = item =>
+            {
+                if (item == null || item.HasThumbnail) return;
+                if (seen.Add(item)) result.Add(item);
+            };
+
+            switch (_currentNav)
+            {
+                case NavTarget.Home:
+                    // 按主页从上到下的可见顺序优先加载。
+                    foreach (var item in HomeRecent) add(item);
+                    foreach (var item in HomeTop) add(item);
+                    foreach (var item in HomeFavorites) add(item);
+                    foreach (var item in HomeNew) add(item);
+                    break;
+                case NavTarget.Music:
+                    // 歌曲 / 歌手列表不显示缩略图；仅专辑页加载专辑首曲封面。
+                    if (_selectedTab == 2)
+                    {
+                        foreach (var album in Albums) add(album?.FirstItem);
+                    }
+                    break;
+                case NavTarget.Stats:
+                case NavTarget.Playlists:
+                    break;
+                default:
+                    foreach (var item in CurrentItems) add(item);
+                    break;
+            }
+            return result;
+        }
+
+        private async System.Threading.Tasks.Task LoadVisibleThumbnailsAsync(int version)
+        {
+            var items = CollectVisibleThumbnailItems();
+            if (items.Count == 0) return;
+
+            int concurrency = Helpers.UwpCompat.IsMobile ? 2 : 4;
+            int workerCount = Math.Min(concurrency, items.Count);
+            var cursor = new int[1];
+            var workers = new List<System.Threading.Tasks.Task>(workerCount);
+            for (int i = 0; i < workerCount; i++)
+            {
+                workers.Add(LoadVisibleThumbnailWorkerAsync(items, version, cursor));
+            }
+            await System.Threading.Tasks.Task.WhenAll(workers);
+        }
+
+        private async System.Threading.Tasks.Task LoadVisibleThumbnailWorkerAsync(
+            List<MediaItem> items, int version, int[] cursor)
+        {
+            while (version == _thumbnailLoadVersion)
+            {
+                int index = System.Threading.Interlocked.Increment(ref cursor[0]) - 1;
+                if (index >= items.Count) return;
+                var item = items[index];
+                // 同一实例可能在前一次视图刷新中仍在加载，跳过以避免重复解码。
+                if (item == null || item.HasThumbnail || !_visibleThumbnailInFlight.Add(item))
+                {
+                    continue;
+                }
+                try
+                {
+                    if (version != _thumbnailLoadVersion) return;
+                    await LoadOneVisibleThumbnailAsync(item);
+                }
+                finally
+                {
+                    _visibleThumbnailInFlight.Remove(item);
+                }
+            }
+        }
+
+        private async System.Threading.Tasks.Task LoadOneVisibleThumbnailAsync(MediaItem item)
+        {
+            try
+            {
+                if (item == null || item.HasThumbnail) return;
+                await item.LoadThumbnailAsync();
+                if (item.Thumbnail == null) return;
+
+                if (_currentNav == NavTarget.Music && _selectedTab == 2)
+                {
+                    foreach (var album in Albums)
+                    {
+                        if (ReferenceEquals(album.FirstItem, item) && album.Thumbnail == null)
+                        {
+                            album.Thumbnail = item.Thumbnail;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // 单张缩略图失败时保留占位首字母。
             }
         }
 
@@ -799,6 +1324,8 @@ namespace HyperMedia_Lite.ViewModels
             IsQueueMultiSelect = false;
             IsPlaylistMultiSelect = false;
 
+            bool sameNav = _currentNav == target;
+            SortMode previousSort = _sortMode;
             _currentNav = target;
             if (target == NavTarget.Recent)
             {
@@ -814,6 +1341,7 @@ namespace HyperMedia_Lite.ViewModels
             // 若当前排序在新视图不可用，回退到「标题」并同步下拉框与溢出菜单。
             UpdateSortOptionsForNav();
             UpdateRecentAutoFilterNote();
+            bool viewChanged = !sameNav || previousSort != _sortMode || !_viewsBuilt;
             foreach (var item in NavItems)
             {
                 item.IsSelected = item.Target == target;
@@ -836,7 +1364,11 @@ namespace HyperMedia_Lite.ViewModels
             OnPropertyChanged(nameof(IsToolbarVisible));
             OnPropertyChanged(nameof(IsPlaylistsVisible));
             OnPropertyChanged(nameof(StatsText));
-            ApplyViews();
+            // 同一导航重复点击且排序未变化时不再重建视图（避免初始化末尾重复 ApplyViews 与重复保存主页缓存）。
+            if (viewChanged)
+            {
+                ApplyViews();
+            }
         }
 
         public void SetTab(int index)
@@ -877,9 +1409,11 @@ namespace HyperMedia_Lite.ViewModels
 
             // 再次点击正在播放的同一项时不要重建播放源：
             // 重复赋值 MediaPlayer.Source 会抛异常并导致崩溃，只需重新打开播放界面。
-            if (_playback.CurrentItem == item)
+            // 外部临时打开与媒体库条目可能是不同实例，因此按路径比较。
+            var current = _playback.CurrentItem;
+            if (IsSameMedia(current, item))
             {
-                PlayerRequested?.Invoke(this, item);
+                PlayerRequested?.Invoke(this, current);
                 return;
             }
 
@@ -972,6 +1506,9 @@ namespace HyperMedia_Lite.ViewModels
         {
             if (item == null) return;
             _allItems.Remove(item);
+            _sessionImportedItems.RemoveAll(x => x == null || ReferenceEquals(x, item)
+                || (!string.IsNullOrEmpty(item.Path) && !string.IsNullOrEmpty(x.Path)
+                    && string.Equals(x.Path, item.Path, StringComparison.OrdinalIgnoreCase)));
             CurrentItems.Remove(item);
             Songs.Remove(item);
             _ = _playback.RemoveFromQueueAsync(_playback.Queue.IndexOf(item));
@@ -1181,6 +1718,7 @@ namespace HyperMedia_Lite.ViewModels
         public void ClearSavedFiles()
         {
             _library.ClearSavedFiles();
+            _sessionImportedItems.Clear();
             StatusMessage = "已清除已保存的文件访问权限";
         }
 
@@ -1230,34 +1768,100 @@ namespace HyperMedia_Lite.ViewModels
             return CurrentItems.Where(i => i.Kind != MediaKind.Photo).ToList();
         }
 
+        private bool _viewsBuilt;
+
         private void ApplyViews()
         {
+            _viewsBuilt = true;
+            // 主页数据始终维护（缓存快照依赖它），但音乐 / 通用视图只在当前导航需要时构建。
             BuildHomeView();
-            BuildMusicViews();
-            BuildGenericView();
+            if (_currentNav == NavTarget.Music)
+            {
+                BuildMusicViews();
+            }
+            else if (_currentNav == NavTarget.Stats || _currentNav == NavTarget.Home)
+            {
+                // 主页不再把隐藏的通用列表填成全库条目。
+                CurrentItems.Clear();
+            }
+            else
+            {
+                BuildGenericView();
+            }
             UpdateStatus();
-            _ = LoadThumbnailsAsync();
+            StartVisibleThumbnailLoad();
         }
 
         private void BuildHomeView()
         {
-            HomeRecent.Clear();
-            foreach (var item in _recentPlayed.Take(8)) HomeRecent.Add(item);
-
-            HomeTop.Clear();
-            foreach (var item in _allItems.Where(i => i.PlayCount > 0)
-                .OrderByDescending(i => i.PlayCount).Take(8)) HomeTop.Add(item);
-
-            HomeFavorites.Clear();
-            foreach (var item in _allItems.Where(i => i.IsFavorite).Take(8)) HomeFavorites.Add(item);
-
-            HomeNew.Clear();
-            foreach (var item in _allItems
+            var recent = _recentPlayed.Take(8).ToList();
+            var top = _allItems.Where(i => i.PlayCount > 0)
+                .OrderByDescending(i => i.PlayCount).Take(8).ToList();
+            var favorites = _allItems.Where(i => i.IsFavorite).Take(8).ToList();
+            var newest = _allItems
                 .OrderByDescending(i => i.File == null ? DateTimeOffset.MinValue : i.File.DateCreated)
-                .Take(8)) HomeNew.Add(item);
+                .Take(8).ToList();
 
-            NotifyHomeChanged();
-            SaveHomeCache();
+            bool changed = SyncHomeCollection(HomeRecent, recent);
+            changed |= SyncHomeCollection(HomeTop, top);
+            changed |= SyncHomeCollection(HomeFavorites, favorites);
+            changed |= SyncHomeCollection(HomeNew, newest);
+
+            if (changed)
+            {
+                NotifyHomeChanged();
+            }
+            else
+            {
+                UpdateHomeStats();
+            }
+            // 仅当四区缓存内容（含标题 / 副标题）确实变化时才写 LocalSettings。
+            SaveHomeCacheIfChanged();
+        }
+
+        private static bool SyncHomeCollection(ObservableCollection<MediaItem> target, List<MediaItem> source)
+        {
+            bool same = target.Count == source.Count;
+            if (same)
+            {
+                for (int i = 0; i < source.Count; i++)
+                {
+                    if (!IsSameHomeEntry(target[i], source[i]))
+                    {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            if (same)
+            {
+                // 路径未变但刷新替换了实例时同步引用，保证卡片继续跟随新实例更新。
+                bool updated = false;
+                for (int i = 0; i < source.Count; i++)
+                {
+                    if (!ReferenceEquals(target[i], source[i]))
+                    {
+                        target[i] = source[i];
+                        updated = true;
+                    }
+                }
+                return updated;
+            }
+
+            target.Clear();
+            foreach (var item in source)
+            {
+                target.Add(item);
+            }
+            return true;
+        }
+
+        private static bool IsSameHomeEntry(MediaItem left, MediaItem right)
+        {
+            if (ReferenceEquals(left, right)) return true;
+            if (left == null || right == null) return false;
+            if (string.IsNullOrEmpty(left.Path) || string.IsNullOrEmpty(right.Path)) return false;
+            return string.Equals(left.Path, right.Path, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>清空「最近播放」列表（不影响播放统计 / 常听），并同步清理缓存。</summary>
@@ -1265,17 +1869,55 @@ namespace HyperMedia_Lite.ViewModels
         {
             _recentPlayed.Clear();
             BuildHomeView();
-            // BuildHomeView 末尾的 SaveHomeCache 会用清空后的列表覆盖缓存。
+            // BuildHomeView 末尾的 SaveHomeCacheIfChanged 会用清空后的列表覆盖缓存。
             HomeCacheService.Save(HomeCacheService.RecentKey, new List<HomeCacheService.CachedItem>());
         }
 
         private void NotifyHomeChanged()
         {
-            OnPropertyChanged(nameof(HomeStatsText));
+            UpdateHomeStats();
             OnPropertyChanged(nameof(HasHomeRecent));
             OnPropertyChanged(nameof(HasHomeTop));
             OnPropertyChanged(nameof(HasHomeFavorites));
             OnPropertyChanged(nameof(HasHomeNew));
+        }
+
+        private string _homeCacheSignature;
+
+        private void SaveHomeCacheIfChanged()
+        {
+            string signature = BuildHomeCacheSignature();
+            if (string.Equals(signature, _homeCacheSignature, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _homeCacheSignature = signature;
+            SaveHomeCache();
+        }
+
+        private string BuildHomeCacheSignature()
+        {
+            var sb = new System.Text.StringBuilder();
+            AppendHomeCacheSignature(sb, HomeRecent);
+            sb.Append('\u0002');
+            AppendHomeCacheSignature(sb, HomeTop);
+            sb.Append('\u0002');
+            AppendHomeCacheSignature(sb, HomeFavorites);
+            sb.Append('\u0002');
+            AppendHomeCacheSignature(sb, HomeNew);
+            return sb.ToString();
+        }
+
+        private static void AppendHomeCacheSignature(System.Text.StringBuilder sb, IEnumerable<MediaItem> items)
+        {
+            foreach (var item in items)
+            {
+                if (item == null) continue;
+                sb.Append(item.Path).Append('\u0001')
+                  .Append((int)item.Kind).Append('\u0001')
+                  .Append(item.Title).Append('\u0001')
+                  .Append(item.Subtitle).Append('\u0001');
+            }
         }
 
         /// <summary>把当前主页四区快照写入本地缓存，供下次启动立即渲染。</summary>
@@ -1295,22 +1937,47 @@ namespace HyperMedia_Lite.ViewModels
                 { Path = i.Path, Kind = (int)i.Kind, Title = i.Title, Subtitle = i.Subtitle }));
         }
 
-        /// <summary>启动时先用缓存占位渲染主页，避免等待媒体库扫描。</summary>
+        /// <summary>
+        /// 启动时先用缓存占位渲染主页，避免等待媒体库扫描。
+        /// 条目创建完成后立即通知显示文字；缩略图后台限并发补齐，不阻塞主页首显与媒体库扫描。
+        /// </summary>
         private async System.Threading.Tasks.Task LoadHomeCacheAsync()
         {
-            await FillHomeSectionFromCache(HomeRecent, HomeCacheService.RecentKey);
-            await FillHomeSectionFromCache(HomeTop, HomeCacheService.TopKey);
-            await FillHomeSectionFromCache(HomeFavorites, HomeCacheService.FavKey);
-            await FillHomeSectionFromCache(HomeNew, HomeCacheService.NewKey);
-            NotifyHomeChanged();
+            int concurrency = Helpers.UwpCompat.IsMobile ? 2 : 4;
+            var cachedItems = new List<MediaItem>();
+            using (var gate = new SemaphoreSlim(concurrency))
+            {
+                // 四个区并行解析文件，但同一区内的顺序保持不变。
+                var recentTask = FillHomeSectionFromCacheAsync(HomeRecent, HomeCacheService.RecentKey, gate);
+                var topTask = FillHomeSectionFromCacheAsync(HomeTop, HomeCacheService.TopKey, gate);
+                var favoritesTask = FillHomeSectionFromCacheAsync(HomeFavorites, HomeCacheService.FavKey, gate);
+                var newTask = FillHomeSectionFromCacheAsync(HomeNew, HomeCacheService.NewKey, gate);
+                var sections = await System.Threading.Tasks.Task.WhenAll(
+                    recentTask, topTask, favoritesTask, newTask);
+
+                NotifyHomeChanged();
+
+                foreach (var section in sections)
+                {
+                    cachedItems.AddRange(section);
+                }
+            }
+
+            if (cachedItems.Count > 0)
+            {
+                // 占位条目的缩略图在后台补齐，不阻塞主页显示；扫描完成后会被真实条目替换。
+                _ = LoadCachedHomeThumbnailsAsync(cachedItems);
+            }
         }
 
-        private async System.Threading.Tasks.Task FillHomeSectionFromCache(
-            ObservableCollection<MediaItem> target, string key)
+        private async System.Threading.Tasks.Task<List<MediaItem>> FillHomeSectionFromCacheAsync(
+            ObservableCollection<MediaItem> target, string key, SemaphoreSlim gate)
         {
+            var loaded = new List<MediaItem>();
             // 同一文件可能在多个区出现，缓存加载必须按路径去重，
             // 否则重启后最近播放会堆积同一文件的多条记录。
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var pending = new List<System.Threading.Tasks.Task<MediaItem>>();
             foreach (var cached in HomeCacheService.Load(key))
             {
                 if (string.IsNullOrEmpty(cached.Path) || !seen.Add(cached.Path))
@@ -1323,31 +1990,98 @@ namespace HyperMedia_Lite.ViewModels
                 {
                     continue;
                 }
+                var entry = cached;
+                pending.Add(CreateCachedHomeItemAsync(entry, gate));
+            }
+            if (pending.Count == 0)
+            {
+                return loaded;
+            }
 
-                try
-                {
-                    var file = await StorageFile.GetFileFromPathAsync(cached.Path);
-                    var kind = LibraryService.GetKind(file.FileType) ?? (MediaKind)cached.Kind;
-                    var item = new MediaItem(file, kind);
-                    if (!string.IsNullOrEmpty(cached.Title)) item.SetCachedTitle(cached.Title);
-                    if (!string.IsNullOrEmpty(cached.Subtitle)) item.SetCachedSubtitle(cached.Subtitle);
-                    item.IsFavorite = _favorites.Contains(cached.Path);
-                    PlayStatsService.Apply(item);
-                    // 占位条目必须加载封面，否则打开后播放界面和迷你播放器没有封面。
-                    await item.LoadThumbnailAsync();
-                    target.Add(item);
+            var results = await System.Threading.Tasks.Task.WhenAll(pending);
+            foreach (var item in results)
+            {
+                if (item == null) continue;
+                target.Add(item);
+                loaded.Add(item);
 
-                    // 最近播放的缓存项同时种入内存列表，保证扫描后顺序不丢。
-                    if (ReferenceEquals(target, HomeRecent))
-                    {
-                        _recentPlayed.Add(item);
-                    }
-                }
-                catch
+                // 最近播放的缓存项同时种入内存列表，保证扫描后顺序不丢。
+                if (ReferenceEquals(target, HomeRecent))
                 {
-                    // 文件被移动 / 删除：跳过该缓存条目。
+                    _recentPlayed.Add(item);
                 }
             }
+            return loaded;
+        }
+
+        private async System.Threading.Tasks.Task<MediaItem> CreateCachedHomeItemAsync(
+            HomeCacheService.CachedItem cached, SemaphoreSlim gate)
+        {
+            await gate.WaitAsync();
+            try
+            {
+                var file = await StorageFile.GetFileFromPathAsync(cached.Path);
+                var kind = LibraryService.GetKind(file.FileType) ?? (MediaKind)cached.Kind;
+                var item = new MediaItem(file, kind);
+                if (!string.IsNullOrEmpty(cached.Title)) item.SetCachedTitle(cached.Title);
+                if (!string.IsNullOrEmpty(cached.Subtitle)) item.SetCachedSubtitle(cached.Subtitle);
+                item.IsFavorite = _favorites.Contains(cached.Path);
+                PlayStatsService.Apply(item);
+                return item;
+            }
+            catch
+            {
+                // 文件被移动 / 删除：跳过该缓存条目。
+                return null;
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        private async System.Threading.Tasks.Task LoadCachedHomeThumbnailsAsync(List<MediaItem> items)
+        {
+            if (items == null || items.Count == 0) return;
+            int concurrency = Helpers.UwpCompat.IsMobile ? 2 : 4;
+            using (var gate = new SemaphoreSlim(concurrency))
+            {
+                var tasks = new List<System.Threading.Tasks.Task>();
+                foreach (var item in items)
+                {
+                    if (item == null || item.HasThumbnail) continue;
+                    tasks.Add(LoadCachedHomeThumbnailAsync(item, gate));
+                }
+                await System.Threading.Tasks.Task.WhenAll(tasks);
+            }
+        }
+
+        private async System.Threading.Tasks.Task LoadCachedHomeThumbnailAsync(MediaItem item, SemaphoreSlim gate)
+        {
+            await gate.WaitAsync();
+            try
+            {
+                if (item.HasThumbnail) return;
+                // 媒体库扫描可能已用真实条目替换该占位条目，此时不再为旧占位解码。
+                if (!IsInHomeCollections(item)) return;
+                await item.LoadThumbnailAsync();
+            }
+            catch
+            {
+                // 缩略图失败时保留占位首字母。
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        private bool IsInHomeCollections(MediaItem item)
+        {
+            return HomeRecent.Contains(item)
+                || HomeTop.Contains(item)
+                || HomeFavorites.Contains(item)
+                || HomeNew.Contains(item);
         }
 
         private void BuildMusicViews()
@@ -1429,7 +2163,7 @@ namespace HyperMedia_Lite.ViewModels
 
         private void BuildGenericView()
         {
-            if (_currentNav == NavTarget.Music || _currentNav == NavTarget.Stats)
+            if (_currentNav == NavTarget.Music || _currentNav == NavTarget.Stats || _currentNav == NavTarget.Home)
             {
                 CurrentItems.Clear();
                 return;
@@ -1692,12 +2426,17 @@ namespace HyperMedia_Lite.ViewModels
         {
             _activeItem = _playback.CurrentItem;
             WatchTrackThumbnail(_activeItem);
+            StartTrackCoverLoad(_activeItem);
             if (_activeItem != null)
             {
                 _recentPlayed.Remove(_activeItem);
                 _recentPlayed.Insert(0, _activeItem);
                 if (_recentPlayed.Count > 20) _recentPlayed.RemoveAt(_recentPlayed.Count - 1);
-                if (_currentNav == NavTarget.Home) BuildHomeView();
+                if (_currentNav == NavTarget.Home)
+                {
+                    BuildHomeView();
+                    StartVisibleThumbnailLoad();
+                }
             }
             if (AutoStatsEnabled && _activeItem != null
                 && _activeItem.Kind != MediaKind.Photo)
@@ -1753,10 +2492,65 @@ namespace HyperMedia_Lite.ViewModels
             // 内嵌封面是异步加载的，加载完成后要刷新迷你播放器的绑定。
             if (e.PropertyName == nameof(MediaItem.Thumbnail))
             {
+                // 高分辨率封面已加载时，缩略图再次变化通常来自用户替换 / 恢复封面（MetadataPage），
+                // 重新加载播放界面封面，同时继续用旧高分辨率图兜底，避免闪烁。
+                if (ReferenceEquals(sender, _playback.CurrentItem)
+                    && ReferenceEquals(sender, _thumbnailWatchItem)
+                    && sender is MediaItem item
+                    && item.Kind == MediaKind.Audio
+                    && _trackCover != null)
+                {
+                    StartTrackCoverLoad(item, keepCurrent: true);
+                }
                 OnPropertyChanged(nameof(TrackThumbnail));
                 OnPropertyChanged(nameof(HasTrackThumbnail));
                 OnPropertyChanged(nameof(ShowTrackInitial));
                 OnPropertyChanged(nameof(TrackFallbackBrush));
+            }
+        }
+
+        private BitmapImage _trackCover;
+        private MediaItem _trackCoverItem;
+        private int _trackCoverVersion;
+
+        /// <summary>播放界面封面的目标尺寸：桌面宽窗可放大到约 640 物理像素，移动端收缩以节省内存。</summary>
+        private static int TrackCoverSize => Helpers.UwpCompat.IsMobile ? 400 : 640;
+
+        private void StartTrackCoverLoad(MediaItem item, bool keepCurrent = false)
+        {
+            _trackCoverVersion++;
+            _trackCoverItem = item;
+            if (!keepCurrent)
+            {
+                _trackCover = null;
+            }
+            if (item == null || item.Kind != MediaKind.Audio)
+            {
+                return;
+            }
+            _ = LoadTrackCoverAsync(item, _trackCoverVersion);
+        }
+
+        private async System.Threading.Tasks.Task LoadTrackCoverAsync(MediaItem item, int version)
+        {
+            try
+            {
+                var cover = await item.LoadCoverAsync(TrackCoverSize);
+                if (cover == null
+                    || version != _trackCoverVersion
+                    || !ReferenceEquals(_trackCoverItem, item)
+                    || !ReferenceEquals(_playback.CurrentItem, item))
+                {
+                    return;
+                }
+                _trackCover = cover;
+                OnPropertyChanged(nameof(TrackThumbnail));
+                OnPropertyChanged(nameof(HasTrackThumbnail));
+                OnPropertyChanged(nameof(ShowTrackInitial));
+            }
+            catch
+            {
+                // 高分辨率封面加载失败时继续使用列表缩略图。
             }
         }
 
@@ -2502,7 +3296,7 @@ namespace HyperMedia_Lite.ViewModels
                 ? (_selectedTab == 0 ? Songs.Count == 0 : _selectedTab == 1 ? Artists.Count == 0 : Albums.Count == 0)
                 : CurrentItems.Count == 0);
 
-        public string PageTitle { get; private set; } = "我的音乐";
+        public string PageTitle { get; private set; } = "主页";
 
         public string ArtistFilter
         {
@@ -2514,6 +3308,10 @@ namespace HyperMedia_Lite.ViewModels
                     OnPropertyChanged(nameof(HasArtistFilter));
                     BuildMusicViews();
                     UpdateStatus();
+                    if (_currentNav == NavTarget.Music)
+                    {
+                        StartVisibleThumbnailLoad();
+                    }
                 }
             }
         }
@@ -2587,6 +3385,11 @@ namespace HyperMedia_Lite.ViewModels
                     OnPropertyChanged(nameof(IsArtistsVisible));
                     OnPropertyChanged(nameof(PlayAllText));
                     UpdateStatus();
+                    if (_currentNav == NavTarget.Music)
+                    {
+                        // 切到专辑页时按需加载当前可见的专辑封面。
+                        StartVisibleThumbnailLoad();
+                    }
                 }
             }
         }
@@ -2800,7 +3603,10 @@ namespace HyperMedia_Lite.ViewModels
 
         public string TrackSubtitle => _playback.CurrentItem?.Subtitle ?? string.Empty;
 
-        public BitmapImage TrackThumbnail => _playback.CurrentItem?.Thumbnail;
+        /// <summary>
+        /// 播放界面与迷你播放条共用：优先使用高分辨率封面，尚未加载完成时回退到 240px 列表缩略图。
+        /// </summary>
+        public BitmapImage TrackThumbnail => _trackCover ?? _playback.CurrentItem?.Thumbnail;
 
         public bool HasTrackThumbnail => TrackThumbnail != null;
 

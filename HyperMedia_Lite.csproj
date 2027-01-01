@@ -170,8 +170,10 @@
     <Compile Include="Models\MediaItem.cs" />
     <Compile Include="Models\Playlist.cs" />
     <Compile Include="Models\NavItem.cs" />
+    <Compile Include="Services\DragDropSettings.cs" />
     <Compile Include="Services\ImageEditService.cs" />
     <Compile Include="Services\ImageInfoService.cs" />
+    <Compile Include="Services\MediaFileValidator.cs" />
     <Compile Include="Services\ImageLoaderService.cs" />
     <Compile Include="Services\LegacyVideoBackend.cs" />
     <Compile Include="Services\CoverOverrideService.cs" />

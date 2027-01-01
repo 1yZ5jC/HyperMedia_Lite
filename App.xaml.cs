@@ -1,6 +1,7 @@
 ﻿using HyperMedia_Lite.Services;
 using HyperMedia_Lite.ViewModels;
 using System;
+using System.Collections.Generic;
 using Windows.ApplicationModel;
 using Windows.ApplicationModel.Activation;
 using Windows.ApplicationModel.Core;
@@ -25,6 +26,28 @@ namespace HyperMedia_Lite
 
         /// <summary>从音乐信息编辑器返回时是否需要恢复播放浮层。</summary>
         public static bool ReturnToPlayer { get; set; }
+
+        /// <summary>文件关联传入、等待主页加载并激活后处理的外部文件。</summary>
+        public static IReadOnlyList<Windows.Storage.IStorageItem> PendingFileActivation { get; set; }
+
+        /// <summary>页面离开期间完成的外部图片图集打开请求，返回主页时恢复灯箱。</summary>
+        public static IReadOnlyList<Models.MediaItem> PendingPhotoCollection { get; set; }
+        public static Models.MediaItem PendingPhotoStart { get; set; }
+
+        /// <summary>页面离开期间完成的外部音视频打开请求，返回主页时恢复播放界面。</summary>
+        public static Models.MediaItem PendingPlayerItem { get; set; }
+
+        /// <summary>页面离开期间产生的外部文件处理提示，返回主页时显示。</summary>
+        public static string PendingExternalNotice { get; set; }
+        public static double PendingExternalNoticeSeconds { get; set; }
+
+        /// <summary>新主页已激活时，通知其接管刚暂存的外部打开结果。</summary>
+        public static event Action PendingExternalPresentationAvailable;
+
+        public static void NotifyPendingExternalPresentation()
+        {
+            PendingExternalPresentationAvailable?.Invoke();
+        }
 
         /// <summary>
         /// 全局共享的视图模型，保证在主页与设置页之间切换时媒体库和播放状态不丢失。

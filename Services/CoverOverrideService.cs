@@ -1,5 +1,6 @@
 using HyperMedia_Lite.Models;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using Windows.Storage;
@@ -14,6 +15,42 @@ namespace HyperMedia_Lite.Services
     public static class CoverOverrideService
     {
         private const string FolderName = "CoverOverrides";
+
+        // 覆盖目录中的文件名索引：绝大多数文件没有替换封面，
+        // 先用内存集合快速排除，避免每个缩略图都触发一次 GetFolder/GetFile 异常。
+        private static readonly object IndexLock = new object();
+        private static HashSet<string> _index;
+        private static Task _indexTask;
+
+        private static Task EnsureIndexAsync()
+        {
+            lock (IndexLock)
+            {
+                return _indexTask ?? (_indexTask = LoadIndexAsync());
+            }
+        }
+
+        private static async Task LoadIndexAsync()
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var folderItem = await ApplicationData.Current.LocalFolder.TryGetItemAsync(FolderName);
+                if (folderItem is StorageFolder folder)
+                {
+                    var files = await folder.GetFilesAsync();
+                    foreach (var file in files)
+                    {
+                        names.Add(file.Name);
+                    }
+                }
+            }
+            catch { }
+            lock (IndexLock)
+            {
+                _index = names;
+            }
+        }
 
         private static string KeyFor(MediaItem item)
         {
@@ -33,16 +70,41 @@ namespace HyperMedia_Lite.Services
                 FolderName, CreationCollisionOption.OpenIfExists);
             string name = KeyFor(item);
             var target = await imageFile.CopyAsync(folder, name, NameCollisionOption.ReplaceExisting);
+            await EnsureIndexAsync();
+            lock (IndexLock)
+            {
+                _index?.Add(name);
+            }
             return await LoadBitmapAsync(target);
         }
 
         public static async Task<BitmapImage> TryLoadAsync(MediaItem item)
         {
             if (item == null) return null;
+            string name = KeyFor(item);
+            await EnsureIndexAsync();
+            lock (IndexLock)
+            {
+                if (_index == null || !_index.Contains(name))
+                {
+                    return null;
+                }
+            }
+
             try
             {
-                var folder = await ApplicationData.Current.LocalFolder.GetFolderAsync(FolderName);
-                var file = await folder.GetFileAsync(KeyFor(item));
+                var folderItem = await ApplicationData.Current.LocalFolder.TryGetItemAsync(FolderName);
+                if (!(folderItem is StorageFolder folder))
+                {
+                    lock (IndexLock) { _index?.Remove(name); }
+                    return null;
+                }
+                var fileItem = await folder.TryGetItemAsync(name);
+                if (!(fileItem is StorageFile file))
+                {
+                    lock (IndexLock) { _index?.Remove(name); }
+                    return null;
+                }
                 return await LoadBitmapAsync(file);
             }
             catch
@@ -54,13 +116,25 @@ namespace HyperMedia_Lite.Services
         public static async Task ClearAsync(MediaItem item)
         {
             if (item == null) return;
+            string name = KeyFor(item);
             try
             {
-                var folder = await ApplicationData.Current.LocalFolder.GetFolderAsync(FolderName);
-                var file = await folder.GetFileAsync(KeyFor(item));
-                await file.DeleteAsync();
+                var folderItem = await ApplicationData.Current.LocalFolder.TryGetItemAsync(FolderName);
+                if (folderItem is StorageFolder folder)
+                {
+                    var fileItem = await folder.TryGetItemAsync(name);
+                    if (fileItem is StorageFile file)
+                    {
+                        await file.DeleteAsync();
+                    }
+                }
             }
             catch { }
+            await EnsureIndexAsync();
+            lock (IndexLock)
+            {
+                _index?.Remove(name);
+            }
         }
 
         private static async Task<BitmapImage> LoadBitmapAsync(StorageFile file)

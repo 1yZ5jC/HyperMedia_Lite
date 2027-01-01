@@ -2,6 +2,7 @@ using HyperMedia_Lite.Models;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Windows.Storage;
 using Windows.Storage.AccessCache;
@@ -65,9 +66,16 @@ namespace HyperMedia_Lite.Services
         /// </summary>
         public async Task<List<MediaItem>> ScanLibrariesAsync()
         {
-            var items = new List<MediaItem>();
-            await ScanFolderAsync(KnownFolders.MusicLibrary, items);
-            await ScanFolderAsync(KnownFolders.VideosLibrary, items);
+            var music = new List<MediaItem>();
+            var videos = new List<MediaItem>();
+            // 音乐库与视频库互不依赖，并行扫描以缩短整库等待。
+            await Task.WhenAll(
+                ScanFolderAsync(KnownFolders.MusicLibrary, music),
+                ScanFolderAsync(KnownFolders.VideosLibrary, videos));
+
+            var items = new List<MediaItem>(music.Count + videos.Count);
+            items.AddRange(music);
+            items.AddRange(videos);
             return items;
         }
 
@@ -146,25 +154,23 @@ namespace HyperMedia_Lite.Services
             return result;
         }
 
-        /// <summary>从外部拖入的文件导入媒体库（复用文件选择器的类型判断与持久化逻辑）。</summary>
-        public async Task<List<MediaItem>> ImportFilesAsync(IEnumerable<StorageFile> files)
+        /// <summary>把已验证的外部文件写入 FutureAccessList，供下次启动恢复访问权限。</summary>
+        public void RememberFiles(IEnumerable<StorageFile> files)
         {
-            var result = new List<MediaItem>();
-            if (files == null) return result;
+            if (files == null) return;
 
             foreach (var file in files)
             {
-                MediaKind? kind = GetKind(file.FileType);
-                if (kind == null) continue;
+                if (file == null) continue;
                 try
                 {
                     StorageApplicationPermissions.FutureAccessList.AddOrReplace(TokenFor(file), file);
                 }
-                catch { }
-
-                result.Add(new MediaItem(file, kind.Value));
+                catch (Exception)
+                {
+                    // 无法持久化时仍可在当前会话中使用。
+                }
             }
-            return result;
         }
 
         /// <summary>
@@ -210,34 +216,64 @@ namespace HyperMedia_Lite.Services
         /// </summary>
         public async Task<List<MediaItem>> RestoreAsync()
         {
+            var entries = StorageApplicationPermissions.FutureAccessList.Entries.ToList();
             var result = new List<MediaItem>();
-
-            foreach (var entry in StorageApplicationPermissions.FutureAccessList.Entries)
+            if (entries.Count == 0)
             {
-                try
-                {
-                    if (entry.Token.StartsWith("hmd"))
-                    {
-                        var folder = await StorageApplicationPermissions.FutureAccessList.GetFolderAsync(entry.Token);
-                        await ScanFolderAsync(folder, result);
-                    }
-                    else
-                    {
-                        var file = await StorageApplicationPermissions.FutureAccessList.GetFileAsync(entry.Token);
-                        MediaKind? kind = GetKind(file.FileType);
-                        if (kind != null)
-                        {
-                            result.Add(new MediaItem(file, kind.Value));
-                        }
-                    }
-                }
-                catch (Exception)
-                {
-                    // 文件 / 文件夹已被移动或删除：忽略失效条目。
-                }
+                return result;
             }
 
+            // 条目之间互不依赖，限并发恢复；结果按 FutureAccessList 原顺序合并，
+            // 保持后续按路径去重时的稳定顺序。
+            var perEntry = new List<MediaItem>[entries.Count];
+            using (var gate = new SemaphoreSlim(4))
+            {
+                var tasks = new List<Task>(entries.Count);
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    tasks.Add(RestoreEntryAsync(entries[i], perEntry, i, gate));
+                }
+                await Task.WhenAll(tasks);
+            }
+
+            foreach (var items in perEntry)
+            {
+                if (items != null) result.AddRange(items);
+            }
             return result;
+        }
+
+        private static async Task RestoreEntryAsync(
+            AccessListEntry entry, List<MediaItem>[] perEntry, int index, SemaphoreSlim gate)
+        {
+            await gate.WaitAsync();
+            try
+            {
+                var items = new List<MediaItem>();
+                if (entry.Token.StartsWith("hmd"))
+                {
+                    var folder = await StorageApplicationPermissions.FutureAccessList.GetFolderAsync(entry.Token);
+                    await ScanFolderAsync(folder, items);
+                }
+                else
+                {
+                    var file = await StorageApplicationPermissions.FutureAccessList.GetFileAsync(entry.Token);
+                    MediaKind? kind = GetKind(file.FileType);
+                    if (kind != null)
+                    {
+                        items.Add(new MediaItem(file, kind.Value));
+                    }
+                }
+                perEntry[index] = items;
+            }
+            catch (Exception)
+            {
+                // 文件 / 文件夹已被移动或删除：忽略失效条目。
+            }
+            finally
+            {
+                gate.Release();
+            }
         }
 
         /// <summary>清除所有已记住的文件与文件夹访问权限。</summary>

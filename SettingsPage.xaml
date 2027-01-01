@@ -57,6 +57,13 @@
                                     Background="Transparent" Foreground="{StaticResource TextPrimaryBrush}"
                                     BorderThickness="1" Command="{Binding AddFolderCommand}"/>
                         </controls:WordWrapPanel>
+                        <ToggleSwitch x:Name="DropImportSwitch" Header="拖入文件时加入媒体库"
+                                      Margin="0,8,0,0"
+                                      OffContent="仅本次打开" OnContent="加入媒体库"
+                                      Toggled="DropImportSwitch_Toggled"/>
+                        <TextBlock Text="开启（默认）：拖入并通过验证的媒体会保存访问权限并加入媒体库，下次启动仍会显示。关闭：仅在本次临时打开，不写入媒体库，也不保存访问权限；已在库中的文件不受影响。无法打开的文件始终会被拒绝。"
+                                   FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
+                                   Foreground="{StaticResource TextSecondaryBrush}"/>
                         <TextBlock Text="{Binding StatusMessage}" FontSize="12" Margin="0,12,0,0"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                     </StackPanel>
@@ -375,7 +382,7 @@
                         <TextBlock Text="播放优先：播放时显示正在播放，无播放任务、离开前台或退出后显示图片；应用回到前台会恢复正在播放磁贴。随机模式每次切歌随机切换"
                                    FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"/>
                         <TextBlock Text="「正在播放」磁贴随切歌自动更新；图片轮播优先使用收藏图片"
-                                   FontSize="12" Margin="0,12,0,0" Foreground="{StaticResource TextSecondaryBrush}"/>
+                                   FontSize="12" Margin="0,12,0,0" TextWrapping="Wrap" Foreground="{StaticResource TextSecondaryBrush}"/>
                         <TextBlock Text="轮播间隔" FontSize="12" Margin="0,12,0,0"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                         <ComboBox x:Name="TileIntervalCombo" Width="200" Margin="0,6,0,0"
