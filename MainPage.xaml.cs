@@ -2525,6 +2525,13 @@ namespace HyperMedia_Lite
 
         private void QueueClickAway_PointerPressed(object sender, Windows.UI.Xaml.Input.PointerRoutedEventArgs e)
         {
+            // 只响应左键/触摸：鼠标侧键（返回键）按下会同时触发 BackRequested，
+            // 若在这里也收起队列，一次按键就会“先关队列再关播放页”连跳两级。
+            var point = e.GetCurrentPoint(QueueClickAway);
+            if (point.Properties.PointerUpdateKind != Windows.UI.Input.PointerUpdateKind.LeftButtonPressed)
+            {
+                return;
+            }
             _viewModel.IsQueuePanelOpen = false;
         }
 
