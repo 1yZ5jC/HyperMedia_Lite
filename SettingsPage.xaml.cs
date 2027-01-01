@@ -42,8 +42,8 @@ namespace HyperMedia_Lite
             ExpandLibrarySwitch.IsOn = PlaybackSettings.ExpandLibrary;
             CompactCardSwitch.IsOn = LibraryCardSettings.CompactEnabled;
             DropImportSwitch.IsOn = DragDropSettings.ImportToLibrary;
-            // 拖拽是桌面能力（从资源管理器拖入）：手机上没有拖拽来源，隐藏该设置避免误导。
-            if (UwpCompat.IsMobile)
+            // 拖拽是桌面能力（从资源管理器拖入）：无拖拽来源的平台上隐藏该设置避免误导。
+            if (!UwpCompat.SupportsExplorerDragDrop)
             {
                 DragDropOptionsPanel.Visibility = Visibility.Collapsed;
             }

@@ -92,14 +92,25 @@ namespace HyperMedia_Lite
             ApplyNowPlayingLayout();
             ApplySortMenuVisibility();
 
-            // Mobile：隐藏桌面专属功能入口。
-            if (UwpCompat.IsMobile)
+            // 按平台能力隐藏桌面专属功能入口（能力定义见 UwpCompat）。
+            if (!UwpCompat.SupportsDesktopLyrics)
             {
                 DesktopLyricsButton.Visibility = Visibility.Collapsed;
+            }
+            if (!UwpCompat.SupportsPictureInPicture)
+            {
                 PictureInPictureButton.Visibility = Visibility.Collapsed;
+            }
+            if (!UwpCompat.SupportsPrint)
+            {
                 PhotoPrintButton.Visibility = Visibility.Collapsed;
+            }
+            if (!UwpCompat.SupportsWallpaper)
+            {
                 SetWallpaperMenuItem.Visibility = Visibility.Collapsed;
-                // 手机不支持桌面窗口全屏模式，隐藏对应按钮。
+            }
+            if (!UwpCompat.SupportsWindowFullscreen)
+            {
                 NowPlayingFullscreenButton.Visibility = Visibility.Collapsed;
             }
 
@@ -1295,7 +1306,7 @@ namespace HyperMedia_Lite
 
         private void Fullscreen_Click(object sender, RoutedEventArgs e)
         {
-            if (UwpCompat.IsMobile)
+            if (!UwpCompat.SupportsWindowFullscreen)
             {
                 return;
             }
@@ -1526,7 +1537,7 @@ namespace HyperMedia_Lite
                 double windowWidth = Window.Current.Bounds.Width;
                 bool inlineRate = windowWidth >= 780;
                 bool inlineVolume = windowWidth >= 420;
-                bool inlineFullscreen = !UwpCompat.IsMobile && inlineRate;
+                bool inlineFullscreen = UwpCompat.SupportsWindowFullscreen && inlineRate;
                 bool showMore = !inlineRate;
 
                 NowPlayingRateButton.Visibility = inlineRate ? Visibility.Visible : Visibility.Collapsed;
@@ -1545,7 +1556,8 @@ namespace HyperMedia_Lite
                 }
                 if (MoreFullscreenButton != null)
                 {
-                    MoreFullscreenButton.Visibility = UwpCompat.IsMobile ? Visibility.Collapsed : Visibility.Visible;
+                    MoreFullscreenButton.Visibility = UwpCompat.SupportsWindowFullscreen
+                        ? Visibility.Visible : Visibility.Collapsed;
                 }
             }
             catch { }
@@ -2074,7 +2086,7 @@ namespace HyperMedia_Lite
 
         private async void PictureInPicture_Click(object sender, RoutedEventArgs e)
         {
-            if (!UwpCompat.HasCompactOverlay) return;
+            if (!UwpCompat.SupportsPictureInPicture) return;
             try
             {
                 var view = ApplicationView.GetForCurrentView();
