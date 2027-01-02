@@ -1,3 +1,4 @@
+using HyperMedia_Lite.Controls;
 using HyperMedia_Lite.Helpers;
 using HyperMedia_Lite.Models;
 using HyperMedia_Lite.Services;
@@ -3134,12 +3135,33 @@ namespace HyperMedia_Lite
                     args.Handled = true;
                     break;
                 case VirtualKey.Left:
-                    PhotoPrevious_Click(this, new RoutedEventArgs());
+                    // 放大后方向键先平移画面，到达左边缘后再切换上一张。
+                    if (!PhotoViewer.TryPanByKeyboard(-ImageViewer.KeyboardPanStep, 0))
+                    {
+                        PhotoPrevious_Click(this, new RoutedEventArgs());
+                    }
                     args.Handled = true;
                     break;
                 case VirtualKey.Right:
-                    PhotoNext_Click(this, new RoutedEventArgs());
+                    if (!PhotoViewer.TryPanByKeyboard(ImageViewer.KeyboardPanStep, 0))
+                    {
+                        PhotoNext_Click(this, new RoutedEventArgs());
+                    }
                     args.Handled = true;
+                    break;
+                case VirtualKey.Up:
+                    if (PhotoViewer.IsZoomedIn)
+                    {
+                        PhotoViewer.TryPanByKeyboard(0, -ImageViewer.KeyboardPanStep);
+                        args.Handled = true;
+                    }
+                    break;
+                case VirtualKey.Down:
+                    if (PhotoViewer.IsZoomedIn)
+                    {
+                        PhotoViewer.TryPanByKeyboard(0, ImageViewer.KeyboardPanStep);
+                        args.Handled = true;
+                    }
                     break;
                 case VirtualKey.Number0:
                     Fit_Click(this, new RoutedEventArgs());

@@ -43,10 +43,17 @@ namespace HyperMedia_Lite.Services
         private const string PhotoTileSourceKey = "PhotoTileCacheSource";
         private const string TileImageCountKey = "TileImageCount";
 
-        /// <summary>Photos 演示模板单条通知的图片上限（12 张）；超过部分按 12 张一组经通知队列轮换，最多 5 组。</summary>
+        /// <summary>Photos 演示模板单条通知的图片上限（桌面端 12 张）；超过部分按组经通知队列轮换，最多 5 组。</summary>
         public const int PerNotificationImages = 12;
 
-        /// <summary>磁贴轮播图片数量上限（5 组 × 12 张）。</summary>
+        /// <summary>
+        /// Windows 10 Mobile 的 Photos 模板单条通知最多 9 张（见 tile schema）。
+        /// 超过 9 张时系统不会按 Photos 模板轮播，而是把多个 image 当作普通自适应内容纵向堆叠，
+        /// 表现为小磁贴只显示前两张且不再变化；因此移动端必须按 9 张一组拆分。
+        /// </summary>
+        private const int MobilePerNotificationImages = 9;
+
+        /// <summary>磁贴轮播图片数量上限（桌面端 5 组 × 12 张 = 60 张）。</summary>
         public const int MaxTileImages = PerNotificationImages * 5;
         // 紧急单图：历史上第一张成功解码的磁贴图。后台/重启后即使整组缓存尚未生成，也能零解码回落。
         private const string EmergencyImageKey = "PhotoTileEmergencyImage";
@@ -517,13 +524,18 @@ namespace HyperMedia_Lite.Services
         }
 
         /// <summary>
-        /// 推送 Photos 演示模板轮播。不超过 12 张时推单条通知；
-        /// 超过时按 12 张一组拆分（最多 5 组 = 60 张），经通知队列由系统在各组之间轮换，
+        /// 推送 Photos 演示模板轮播。不超过单条上限时推单条通知（桌面端 12 张、移动端 9 张）；
+        /// 超过时按单条上限拆分（最多 5 组），经通知队列由系统在各组之间轮换，
         /// 组内图片仍由 Photos 演示模板自动轮播。自定义间隔（应用内计时器）不受此限制。
         /// </summary>
         private static void PushPhotosSlideshow(TileUpdater updater, List<string> images)
         {
-            if (images.Count <= PerNotificationImages)
+            // Windows 10 Mobile 的 Photos 模板单条通知最多支持 9 张；
+            // 超出时系统会退化为普通自适应内容（多图纵向堆叠且不再轮播）。桌面端保持 12 张。
+            int perNotification = Helpers.UwpCompat.IsMobile
+                ? MobilePerNotificationImages
+                : PerNotificationImages;
+            if (images.Count <= perNotification)
             {
                 updater.EnableNotificationQueue(false);
                 updater.Clear();
@@ -535,16 +547,17 @@ namespace HyperMedia_Lite.Services
 
             updater.EnableNotificationQueue(true);
             updater.Clear();
-            int groups = Math.Min(5, (int)Math.Ceiling(images.Count / (double)PerNotificationImages));
+            int groups = Math.Min(5, (int)Math.Ceiling(images.Count / (double)perNotification));
             for (int g = 0; g < groups; g++)
             {
-                var group = images.Skip(g * PerNotificationImages).Take(PerNotificationImages).ToList();
+                var group = images.Skip(g * perNotification).Take(perNotification).ToList();
                 if (group.Count == 0) break;
                 var notification = CreateNotification(BuildPhotosXml(group));
                 notification.ExpirationTime = DateTimeOffset.Now.AddDays(7);
                 updater.Update(notification);
             }
-            Helpers.DebugLog.WriteAlways("TILE", "photo slideshow queue pushed, groups=" + groups);
+            Helpers.DebugLog.WriteAlways("TILE",
+                "photo slideshow queue pushed, groups=" + groups + ", perNotification=" + perNotification);
         }
 
         /// <summary>用上次已生成的图片重新推送磁贴，避免重复解码原图。</summary>

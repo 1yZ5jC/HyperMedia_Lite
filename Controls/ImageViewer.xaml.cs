@@ -24,6 +24,8 @@ namespace HyperMedia_Lite.Controls
         private const float WheelZoomStep = 1.15f;
         /// <summary>适应窗口翻页、放大后越过边缘继续拖动切图的距离阈值（DIP）。</summary>
         private const double SwipeThreshold = 72;
+        /// <summary>放大后键盘方向键单次平移距离（DIP）。</summary>
+        public const double KeyboardPanStep = 64;
 
         public static readonly DependencyProperty SourceProperty =
             DependencyProperty.Register(nameof(Source), typeof(BitmapImage),
@@ -94,7 +96,7 @@ namespace HyperMedia_Lite.Controls
         public bool IsAtFitZoom => _lastFitZoom > 0 && Math.Abs(CurrentZoomFactor - _lastFitZoom) < 0.01f;
 
         /// <summary>当前是否已放大到超出适应窗口（用于切换“平移 + 边缘越界切图”模式）。</summary>
-        private bool IsZoomedIn => _lastFitZoom > 0
+        public bool IsZoomedIn => _lastFitZoom > 0
             ? CurrentZoomFactor > _lastFitZoom + 0.01f
             : Scroller.ZoomFactor > 1.01f;
 
@@ -190,6 +192,11 @@ namespace HyperMedia_Lite.Controls
                 new PointerEventHandler(Scroller_PointerReleased), true);
             Scroller.AddHandler(UIElement.PointerCanceledEvent,
                 new PointerEventHandler(Scroller_PointerReleased), true);
+        }
+
+        private void ClipRoot_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            ClipRect.Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height);
         }
 
         private void TouchOverlay_ManipulationStarting(object sender, ManipulationStartingRoutedEventArgs e)
@@ -301,6 +308,36 @@ namespace HyperMedia_Lite.Controls
             ChangeView(CurrentZoomFactor,
                 Clamp(_touchPanStartOffsetX - tx, 0, maxX),
                 Clamp(_touchPanStartOffsetY - ty, 0, maxY));
+        }
+
+        /// <summary>
+        /// 图片已放大时用方向键平移画面。dx / dy 为本次请求的滚动偏移增量
+        /// （正数向右 / 向下，负数向左 / 向上），超出范围时夹在边缘。
+        /// 返回 false 表示未放大，或该方向已到达边缘、画面没有移动；
+        /// 宿主可据此在左右方向到达边缘时切换上一张 / 下一张。
+        /// </summary>
+        public bool TryPanByKeyboard(double dx, double dy)
+        {
+            if (!IsZoomedIn)
+            {
+                return false;
+            }
+
+            double maxX = Math.Max(0, Scroller.ExtentWidth - Scroller.ViewportWidth);
+            double maxY = Math.Max(0, Scroller.ExtentHeight - Scroller.ViewportHeight);
+            // 以最后一次请求的偏移为基准：ChangeView 尚未完成时 Scroller 的偏移可能还是旧值，
+            // 连续按键（按住自动重复）才不会丢步或卡在同一个位置。
+            double baseX = Clamp(_lastOffsetX, 0, maxX);
+            double baseY = Clamp(_lastOffsetY, 0, maxY);
+            double targetX = Clamp(baseX + dx, 0, maxX);
+            double targetY = Clamp(baseY + dy, 0, maxY);
+            if (Math.Abs(targetX - baseX) < 0.5 && Math.Abs(targetY - baseY) < 0.5)
+            {
+                return false;
+            }
+
+            ChangeView(CurrentZoomFactor, targetX, targetY);
+            return true;
         }
 
         /// <summary>
@@ -551,16 +588,27 @@ namespace HyperMedia_Lite.Controls
                 && TheImage.ActualWidth > 0 && TheImage.ActualHeight > 0)
             {
                 // 把旧图连同当前缩放 / 平移 / 旋转 / 翻转一起复刻到覆盖层：
-                // 覆盖层按适应窗口铺满视口，先绕中心放缩到当前 ZoomFactor，再按滚动偏移平移。
+                // 覆盖层按 Stretch=Uniform 居中铺满视口，先绕中心放缩到当前 ZoomFactor，
+                // 再平移；不能直接拿滚动偏移当平移量，需补偿居中缩放与 ScrollViewer
+                // 放大后以左上角为原点滚动之间的差异，否则快照会显示成偏右下的区域。
                 PreviousImage.Source = TheImage.Source;
                 double zoom = Scroller.ZoomFactor > 0.001 ? Scroller.ZoomFactor : CurrentZoomFactor;
-                double ratio = zoom > 0.001 ? zoom / _lastFitZoom : 1;
+                double viewportW = Scroller.ViewportWidth;
+                double viewportH = Scroller.ViewportHeight;
+                double imageW = TheImage.ActualWidth;
+                double imageH = TheImage.ActualHeight;
+                double baseFit = viewportW > 0 && viewportH > 0
+                    ? Math.Min(viewportW / imageW, viewportH / imageH)
+                    : _lastFitZoom;
+                double ratio = zoom > 0.001 && baseFit > 0.001 ? zoom / baseFit : 1;
+                double contentW = imageW * zoom;
+                double contentH = imageH * zoom;
                 _previousBaseTransform.ScaleX = _imageTransform.ScaleX;
                 _previousBaseTransform.ScaleY = _imageTransform.ScaleY;
                 _previousBaseTransform.Rotation = _imageTransform.Rotation;
                 _previousScale.ScaleX = _previousScale.ScaleY = ratio;
-                _previousTranslate.X = -Scroller.HorizontalOffset;
-                _previousTranslate.Y = -Scroller.VerticalOffset;
+                _previousTranslate.X = Math.Max(0, (contentW - viewportW) / 2) - Scroller.HorizontalOffset;
+                _previousTranslate.Y = Math.Max(0, (contentH - viewportH) / 2) - Scroller.VerticalOffset;
                 PreviousImage.Opacity = 1;
                 PreviousImage.Visibility = Visibility.Visible;
                 _hasPreviousSnapshot = true;

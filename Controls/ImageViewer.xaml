@@ -9,7 +9,12 @@
     d:DesignHeight="300"
     d:DesignWidth="400">
 
-    <Grid>
+    <Grid x:Name="ClipRoot" SizeChanged="ClipRoot_SizeChanged">
+        <!-- 裁剪到控件自身范围：换图时放大/平移过的旧图快照（PreviousImage）带缩放与平移变换，
+             不裁剪会溢出到顶部工具栏甚至标题栏上。 -->
+        <Grid.Clip>
+            <RectangleGeometry x:Name="ClipRect"/>
+        </Grid.Clip>
         <ScrollViewer x:Name="Scroller"
                       ZoomMode="Enabled"
                       HorizontalScrollMode="Enabled"
