@@ -2797,9 +2797,23 @@ namespace HyperMedia_Lite.ViewModels
                 }
                 else if (mode == TileMode.Photos)
                 {
-                    if (TileService.RotationInterval > 0)
+                    if (UwpCompat.IsMobile)
                     {
-                        // 自定义间隔轮换依赖应用内定时器，离开前台时固定当前画面。
+                        // 移动端图片轮播由系统预排更新驱动，离开前台时保留预排继续轮播：
+                        // 有缓存时直接套用/续排（同一配置且预排仍充足时内部跳过，不打断当前画面）；
+                        // 尚无缓存时走紧急单图/单张解码兜底，避免在挂起期限内解码整组。
+                        if (TileService.HasCachedPhotoTile)
+                        {
+                            TileService.ApplyCachedPhotoTile();
+                        }
+                        else if (!TileService.ApplyCachedOrEmergencyPhotoTile())
+                        {
+                            await ApplyIdleTileAsync(background: true, silent: true);
+                        }
+                    }
+                    else if (TileService.RotationInterval > 0)
+                    {
+                        // 桌面端自定义间隔轮换依赖应用内定时器，离开前台时固定当前画面。
                         if (!TileService.ApplyCachedOrEmergencyPhotoTile())
                         {
                             await ApplyIdleTileAsync(background: true, silent: true);
@@ -2868,6 +2882,12 @@ namespace HyperMedia_Lite.ViewModels
                         {
                             await StartPhotoTileAsync(useCacheIfReady: true, silent: true);
                         }
+                    }
+                    else if (UwpCompat.IsMobile)
+                    {
+                        // 移动端默认模式依赖系统预排；回到前台时优先复用缓存，预排耗尽则自动续排；
+                        // 缓存尚未生成时在此时（前台）完整解码，不再让紧急单图长期占位。
+                        await StartPhotoTileAsync(useCacheIfReady: true, silent: true);
                     }
                     else if (!TileService.HasCachedPhotoTile)
                     {
@@ -3192,11 +3212,15 @@ namespace HyperMedia_Lite.ViewModels
             {
                 if (TileService.RotationInterval > 0)
                 {
-                    StatusMessage = $"已按 {TileService.RotationInterval} 秒间隔开始轮播（应用运行时）";
+                    StatusMessage = UwpCompat.IsMobile
+                        ? $"已按 {TileService.RotationInterval} 秒间隔预排轮播（挂起后仍继续）"
+                        : $"已按 {TileService.RotationInterval} 秒间隔开始轮播（应用运行时）";
                 }
                 else
                 {
-                    StatusMessage = $"已将 {chosen.Count} 张图片设为磁贴轮播（系统默认间隔）";
+                    StatusMessage = UwpCompat.IsMobile
+                        ? $"已将 {chosen.Count} 张图片设为磁贴轮播（移动端小磁贴按 10 秒预排）"
+                        : $"已将 {chosen.Count} 张图片设为磁贴轮播（系统默认间隔）";
                 }
             }
         }

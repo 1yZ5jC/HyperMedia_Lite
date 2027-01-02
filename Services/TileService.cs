@@ -15,8 +15,9 @@ using Windows.UI.Xaml;
 namespace HyperMedia_Lite.Services
 {
     /// <summary>
-    /// 动态磁贴：正在播放（封面 + 歌名）与图片轮播（通知队列自动轮播）。
-    /// TileUpdateManager 自 10240 起可用，无需版本守卫。
+    /// 动态磁贴：正在播放（封面 + 歌名）与图片轮播（桌面端 Photos/通知队列；
+    /// Windows 10 Mobile 仅小磁贴改用系统预排更新，其余尺寸保留原有 Photos 分组表现）。
+    /// TileUpdateManager 与 ScheduledTileNotification 自 10240 起可用，无需版本守卫。
     /// </summary>
     public enum TileMode
     {
@@ -42,16 +43,42 @@ namespace HyperMedia_Lite.Services
         private const string PhotoTileImagesKey = "PhotoTileCacheImages";
         private const string PhotoTileSourceKey = "PhotoTileCacheSource";
         private const string TileImageCountKey = "TileImageCount";
+        private const string MobileScheduleKeySetting = "MobilePhotoScheduleKey";
+        private const string MobileScheduleEndSetting = "MobilePhotoScheduleEndTicks";
 
         /// <summary>Photos 演示模板单条通知的图片上限（桌面端 12 张）；超过部分按组经通知队列轮换，最多 5 组。</summary>
         public const int PerNotificationImages = 12;
 
+        /// <summary>系统通知队列最多保留的条数（桌面端超过 12 张时分组轮换；移动端默认间隔沿用 5 组划分）。</summary>
+        private const int MaxQueuedNotifications = 5;
+
         /// <summary>
         /// Windows 10 Mobile 的 Photos 模板单条通知最多 9 张（见 tile schema）。
-        /// 超过 9 张时系统不会按 Photos 模板轮播，而是把多个 image 当作普通自适应内容纵向堆叠，
-        /// 表现为小磁贴只显示前两张且不再变化；因此移动端必须按 9 张一组拆分。
+        /// 移动端 Medium / Wide / Large 仍使用 Photos 模板，分组上限与桌面端 5 组保持一致。
         /// </summary>
         private const int MobilePerNotificationImages = 9;
+
+        /// <summary>
+        /// Windows 10 Mobile 的 TileSmall 不识别 Photos 模板、也不随系统通知队列轮换，
+        /// 「系统默认」间隔下小磁贴按 10 秒节奏由系统预排更新驱动。
+        /// </summary>
+        private const int MobileSystemIntervalSeconds = 10;
+
+        /// <summary>
+        /// 移动端一次预排的后续更新数量。系统预排更新在应用挂起/关闭后仍会按时交付，
+        /// 360 条约覆盖：5 秒档 30 分钟、10 秒档 60 分钟、30 秒档 3 小时、60 秒档 6 小时；
+        /// 重新打开应用、进入前台或重新应用磁贴设置时会自动续排。
+        /// </summary>
+        private const int MobileScheduledNotificationCount = 360;
+
+        /// <summary>剩余预排少于该步数时视为需要续排，避免带着即将耗尽的计划进入后台。</summary>
+        private const int MobileMinRemainingScheduled = 30;
+
+        // 记录当前移动端已生效的预排图片配置与最后一条预排的到期时间（同时持久化到 LocalSettings），
+        // 避免进入后台/挂起或重新启动应用时重复清理并重建同一份预排。
+        private static string _mobilePhotoKey;
+        private static long _mobilePhotoScheduleEndUtcTicks;
+        private static bool _mobilePhotoStateLoaded;
 
         /// <summary>磁贴轮播图片数量上限（桌面端 5 组 × 12 张 = 60 张）。</summary>
         public const int MaxTileImages = PerNotificationImages * 5;
@@ -67,7 +94,9 @@ namespace HyperMedia_Lite.Services
         private static CancellationTokenSource _decodeCts = new CancellationTokenSource();
 
         /// <summary>磁贴轮播图片数量（1–60；默认 12）。可在设置页调整。
-        /// 超过 12 张时按 12 张一组拆分为多条通知，经通知队列由系统轮换（自定义间隔则直接全量轮换）。</summary>
+        /// 桌面端超过 12 张时按 12 张一组拆分为多条通知经通知队列轮换；
+        /// 移动端图片轮播由系统预排更新驱动（默认间隔下小磁贴换单图、其余尺寸保留 Photos 分组；
+        /// 最多一次预排 360 次）。</summary>
         public static int TileImageCount
         {
             get
@@ -153,6 +182,7 @@ namespace HyperMedia_Lite.Services
         {
             if (generation != _generation) return;
             var updater = TileUpdateManager.CreateTileUpdaterForApplication();
+            ClearMobileSchedule(updater);
             updater.EnableNotificationQueue(false);
             updater.Clear();
             updater.Update(CreateNotification(BuildXml(image, isPlaying, true)));
@@ -342,6 +372,7 @@ namespace HyperMedia_Lite.Services
             try
             {
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication();
+                ClearMobileSchedule(updater);
                 updater.EnableNotificationQueue(false);
                 var notification = CreateNotification(BuildSingleImageXml(image));
                 notification.ExpirationTime = DateTimeOffset.Now.AddDays(7);
@@ -524,18 +555,20 @@ namespace HyperMedia_Lite.Services
         }
 
         /// <summary>
-        /// 推送 Photos 演示模板轮播。不超过单条上限时推单条通知（桌面端 12 张、移动端 9 张）；
-        /// 超过时按单条上限拆分（最多 5 组），经通知队列由系统在各组之间轮换，
-        /// 组内图片仍由 Photos 演示模板自动轮播。自定义间隔（应用内计时器）不受此限制。
+        /// 推送图片轮播。桌面端不超过 12 张时推单条 Photos 演示模板通知，超过时按 12 张一组拆为
+        /// 最多 5 组经通知队列轮换（桌面端自定义间隔使用应用内计时器，不受此限制）；
+        /// Windows 10 Mobile 走 <see cref="PushMobilePhotosSlideshow"/> 的系统预排路径
+        ///（仅小磁贴逐帧换单图，Medium / Wide / Large 继续用原 Photos 分组）。
         /// </summary>
         private static void PushPhotosSlideshow(TileUpdater updater, List<string> images)
         {
-            // Windows 10 Mobile 的 Photos 模板单条通知最多支持 9 张；
-            // 超出时系统会退化为普通自适应内容（多图纵向堆叠且不再轮播）。桌面端保持 12 张。
-            int perNotification = Helpers.UwpCompat.IsMobile
-                ? MobilePerNotificationImages
-                : PerNotificationImages;
-            if (images.Count <= perNotification)
+            if (Helpers.UwpCompat.IsMobile)
+            {
+                PushMobilePhotosSlideshow(updater, images);
+                return;
+            }
+
+            if (images.Count <= PerNotificationImages)
             {
                 updater.EnableNotificationQueue(false);
                 updater.Clear();
@@ -547,17 +580,33 @@ namespace HyperMedia_Lite.Services
 
             updater.EnableNotificationQueue(true);
             updater.Clear();
-            int groups = Math.Min(5, (int)Math.Ceiling(images.Count / (double)perNotification));
+            int groups = Math.Min(MaxQueuedNotifications,
+                (int)Math.Ceiling(images.Count / (double)PerNotificationImages));
             for (int g = 0; g < groups; g++)
             {
-                var group = images.Skip(g * perNotification).Take(perNotification).ToList();
+                var group = images.Skip(g * PerNotificationImages).Take(PerNotificationImages).ToList();
                 if (group.Count == 0) break;
                 var notification = CreateNotification(BuildPhotosXml(group));
                 notification.ExpirationTime = DateTimeOffset.Now.AddDays(7);
                 updater.Update(notification);
             }
             Helpers.DebugLog.WriteAlways("TILE",
-                "photo slideshow queue pushed, groups=" + groups + ", perNotification=" + perNotification);
+                "photo slideshow queue pushed, groups=" + groups + ", perNotification=" + PerNotificationImages);
+        }
+
+        /// <summary>
+        /// Windows 10 Mobile 的系统默认图片轮播：
+        /// TileSmall 不按 Photos 模板渲染，也不随系统通知队列轮换；若沿用队列，小磁贴会出现
+        /// 只显示一/两张后停住。这里保持 Medium / Wide / Large 原有的 Photos 模板与原分组划分，
+        /// 改由系统预排通知逐帧驱动：TileSmall 每帧换成下一张单图，其余尺寸继续显示原分组。
+        /// </summary>
+        private static void PushMobilePhotosSlideshow(TileUpdater updater, List<string> images)
+        {
+            if (images == null || images.Count == 0) return;
+            int seconds = RotationInterval > 0 ? RotationInterval : MobileSystemIntervalSeconds;
+            ApplyMobilePhotoRotation(updater, images, seconds);
+            Helpers.DebugLog.WriteAlways("TILE",
+                "mobile photo slideshow applied (scheduled), images=" + images.Count + ", interval=" + seconds + "s");
         }
 
         /// <summary>用上次已生成的图片重新推送磁贴，避免重复解码原图。</summary>
@@ -582,9 +631,18 @@ namespace HyperMedia_Lite.Services
                 _currentTilePlaying = null;
                 NextGeneration();
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication();
+                if (Helpers.UwpCompat.IsMobile)
+                {
+                    // 移动端：保留或建立系统预排轮换；同一配置且预排仍充足时跳过，避免挂起时清空重建。
+                    int seconds = RotationInterval > 0 ? RotationInterval : MobileSystemIntervalSeconds;
+                    ApplyMobilePhotoRotation(updater, images, seconds);
+                    Helpers.DebugLog.WriteAlways("TILE",
+                        "cached mobile photo tile applied, images=" + images.Count + ", interval=" + seconds + "s");
+                    return;
+                }
                 if (RotationInterval > 0)
                 {
-                    // 自定义间隔：后台/离开前台时固定当前画面为单张。
+                    // 桌面端自定义间隔：后台/离开前台时固定当前画面为单张。
                     updater.EnableNotificationQueue(false);
                     var pinned = CreateNotification(BuildSingleImageXml(primary));
                     pinned.ExpirationTime = DateTimeOffset.Now.AddDays(7);
@@ -592,7 +650,7 @@ namespace HyperMedia_Lite.Services
                 }
                 else
                 {
-                    // 系统默认间隔：完整轮播（超过 12 张时分组经通知队列轮换）。
+                    // 桌面端系统默认间隔：完整轮播（超过 12 张时分组经通知队列轮换）。
                     PushPhotosSlideshow(updater, images);
                 }
                 Helpers.DebugLog.WriteAlways("TILE", "cached photo tile applied, images=" + images.Count);
@@ -603,7 +661,7 @@ namespace HyperMedia_Lite.Services
             }
         }
 
-        /// <summary>0 = 使用系统 Photos 模板（应用关闭后仍轮播，间隔由系统决定）；>0 = 应用内定时推送的间隔秒数。</summary>
+        /// <summary>0 = 使用系统默认节奏（桌面端为 Photos 模板，移动端小磁贴按 10 秒预排）；>0 = 自定义轮换间隔秒数（桌面端为应用内计时器，移动端为系统预排间隔）。</summary>
         public static int RotationInterval
         {
             get
@@ -682,7 +740,7 @@ namespace HyperMedia_Lite.Services
             }
         }
 
-        /// <summary>按设置推送图片磁贴：系统默认间隔用 Photos 模板，自定义间隔用应用内定时轮换。</summary>
+        /// <summary>按设置推送图片磁贴：桌面端系统默认用 Photos 模板、自定义间隔用应用内定时轮换；移动端用系统预排（默认保留 Photos 分组、自定义为单图）。</summary>
         public static Task ApplyPhotoTileAsync(IEnumerable<MediaItem> photos, bool useCacheIfReady = false)
         {
             return RotationInterval > 0
@@ -691,8 +749,9 @@ namespace HyperMedia_Lite.Services
         }
 
         /// <summary>
-        /// 图片磁贴：用专门的 Photos 模板（hint-presentation="photos"），
-        /// 由 Windows 原生缩放 + 淡入淡出循环播放，最多 12 张，所有尺寸都支持。
+        /// 图片磁贴：桌面端所有尺寸使用 Photos 模板（hint-presentation="photos"），
+        /// 由 Windows 原生缩放 + 淡入淡出循环播放，最多 12 张；Windows 10 Mobile 改用
+        /// 小磁贴单张全幅图片 + 系统预排更新轮换（其余尺寸保留 Photos 分组），详见 <see cref="PushMobilePhotosSlideshow"/>。
         /// </summary>
         public static async Task StartPhotoSlideshowAsync(IEnumerable<MediaItem> photos, bool useCacheIfReady = false)
         {
@@ -784,10 +843,20 @@ namespace HyperMedia_Lite.Services
 
                 _rotationImages = new List<string>(images);
                 _rotationIndex = 0;
-                PushCurrentRotationImage();
-
                 int seconds = RotationInterval;
                 if (seconds <= 0) seconds = 10;
+
+                if (Helpers.UwpCompat.IsMobile)
+                {
+                    // 移动端不用前台 DispatcherTimer（切到开始屏幕后应用会挂起），改由系统预排更新（单图模式）。
+                    var updater = TileUpdateManager.CreateTileUpdaterForApplication();
+                    ApplyMobilePhotoRotation(updater, images, seconds);
+                    Helpers.DebugLog.WriteAlways("TILE",
+                        "timed rotation scheduled (mobile), interval=" + seconds + "s, images=" + images.Count);
+                    return;
+                }
+
+                PushCurrentRotationImage();
                 StartRotationTimer(seconds);
 
                 Helpers.DebugLog.WriteAlways("TILE",
@@ -815,10 +884,20 @@ namespace HyperMedia_Lite.Services
                 _currentTilePlaying = null;
                 _rotationImages = new List<string>(_photoTileImages);
                 _rotationIndex = 0;
-                PushCurrentRotationImage();
-
                 int seconds = RotationInterval;
                 if (seconds <= 0) seconds = 10;
+
+                if (Helpers.UwpCompat.IsMobile)
+                {
+                    // 同一配置且系统预排仍充足时 ApplyMobilePhotoRotation 会直接跳过，不打断当前画面。
+                    var updater = TileUpdateManager.CreateTileUpdaterForApplication();
+                    ApplyMobilePhotoRotation(updater, _rotationImages, seconds);
+                    Helpers.DebugLog.WriteAlways("TILE",
+                        "timed rotation resumed from cache (mobile scheduled), interval=" + seconds + "s, images=" + _rotationImages.Count);
+                    return true;
+                }
+
+                PushCurrentRotationImage();
                 StartRotationTimer(seconds);
 
                 Helpers.DebugLog.WriteAlways("TILE",
@@ -875,6 +954,259 @@ namespace HyperMedia_Lite.Services
             }
         }
 
+        /// <summary>
+        /// 移动端原有分组划分（每条 Photos 模板按顺序取 9 张、最多 5 组 / 45 张），
+        /// 与原通知队列的拆分方式保持一致，让 Medium / Wide / Large 继续显示相同分组。
+        /// </summary>
+        private static List<List<string>> BuildMobilePhotoGroups(List<string> images)
+        {
+            var groups = new List<List<string>>();
+            if (images == null || images.Count == 0) return groups;
+
+            int usable = Math.Min(images.Count, MobilePerNotificationImages * MaxQueuedNotifications);
+            if (usable < images.Count)
+            {
+                Helpers.DebugLog.WriteAlways("TILE",
+                    "mobile photo slideshow capped at " + usable + " images for Photos bindings (requested " + images.Count + ")");
+            }
+            int groupCount = Math.Max(1, Math.Min(MaxQueuedNotifications,
+                (int)Math.Ceiling(usable / (double)MobilePerNotificationImages)));
+            for (int g = 0; g < groupCount; g++)
+            {
+                var group = images.Skip(g * MobilePerNotificationImages)
+                    .Take(MobilePerNotificationImages).ToList();
+                if (group.Count > 0) groups.Add(group);
+            }
+            return groups;
+        }
+
+        /// <summary>
+        /// 把一组图片按偏移量轮转，保证每次预排重新播放 Photos 模板时从组内不同图片开始，
+        /// 避免组内靠后的图片永远轮不到显示。
+        /// </summary>
+        private static List<string> RotateGroupOrder(List<string> group, int offset)
+        {
+            int count = group.Count;
+            if (count <= 1) return group;
+            offset = ((offset % count) + count) % count;
+            if (offset == 0) return group;
+            var rotated = new List<string>(count);
+            rotated.AddRange(group.Skip(offset));
+            rotated.AddRange(group.Take(offset));
+            return rotated;
+        }
+
+        /// <summary>预排配置键使用稳定哈希，避免把整组图片 URI 写进 LocalSettings 造成值过长。</summary>
+        private static string BuildMobilePhotoStateKey(string modeTag, int seconds, List<string> images)
+        {
+            ulong hash = 14695981039346656037UL;
+            foreach (string image in images)
+            {
+                if (image == null) continue;
+                for (int c = 0; c < image.Length; c++)
+                {
+                    hash ^= (ulong)image[c];
+                    hash *= 1099511628211UL;
+                }
+                hash ^= (ulong)'|';
+                hash *= 1099511628211UL;
+            }
+            return modeTag + "#" + seconds + "#" + images.Count + "#" + hash.ToString("X16");
+        }
+
+        /// <summary>
+        /// 仅移动端使用：立即推送第一帧，再通过 ScheduledTileNotification 预排后续更新。
+        /// - 系统默认间隔（RotationInterval == 0）：TileSmall 轮换全部单图，Medium / Wide / Large
+        ///   继续按原分组使用 Photos 模板（每组出现时轮转起始顺序，避免反复重置只显示组内前几张）；
+        /// - 自定义间隔：沿用原前台 DispatcherTimer 的单图模板与所选秒数，所有尺寸仍按原顺序轮换，
+        ///   只是改由系统预排驱动，应用挂起后不中断。
+        /// 同一模式/图片/间隔配置且预排仍充足时直接跳过重建，避免进入后台/挂起时清空重来。
+        /// </summary>
+        private static void ApplyMobilePhotoRotation(TileUpdater updater, List<string> images, int seconds)
+        {
+            if (images == null || images.Count == 0) return;
+            seconds = Math.Max(1, seconds);
+            bool singleImageMode = RotationInterval > 0;
+            string modeTag = singleImageMode ? "single" : "photos";
+            var groups = singleImageMode ? null : BuildMobilePhotoGroups(images);
+            string key = BuildMobilePhotoStateKey(modeTag, seconds, images);
+            EnsureMobilePhotoStateLoaded();
+
+            long requiredEndUtcTicks = DateTimeOffset.UtcNow.UtcDateTime
+                .AddSeconds((double)seconds * MobileMinRemainingScheduled).Ticks;
+            bool stillActive = string.Equals(_mobilePhotoKey, key, StringComparison.Ordinal)
+                && _mobilePhotoScheduleEndUtcTicks > requiredEndUtcTicks
+                && (images.Count <= 1 || HasMobileSchedule(updater));
+            if (stillActive)
+            {
+                Helpers.DebugLog.WriteAlways("TILE",
+                    "mobile photo tile already active, skip rebuild, mode=" + modeTag + ", images=" + images.Count + ", interval=" + seconds + "s");
+                return;
+            }
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            ClearMobileSchedule(updater);
+            updater.EnableNotificationQueue(false);
+            updater.Clear();
+
+            DateTimeOffset now = DateTimeOffset.Now;
+            string firstXml = singleImageMode
+                ? BuildSingleImageXml(images[0])
+                : BuildPhotosXml(groups[0], images[0]);
+            var first = CreateNotification(firstXml);
+            first.ExpirationTime = now.AddDays(7);
+            updater.Update(first);
+
+            int scheduled = 0;
+            long scheduleEndUtcTicks = 0;
+            if (images.Count > 1)
+            {
+                // ScheduledTileNotification.Id 最长 16 字符；加批次前缀避免与残留的旧计划冲突。
+                string batch = (DateTime.UtcNow.Ticks % 1000000000000L).ToString("D12");
+                int groupCount = groups != null && groups.Count > 0 ? groups.Count : 1;
+                for (int i = 1; i <= MobileScheduledNotificationCount; i++)
+                {
+                    try
+                    {
+                        string xml;
+                        if (singleImageMode)
+                        {
+                            xml = BuildSingleImageXml(images[i % images.Count]);
+                        }
+                        else
+                        {
+                            // 小磁贴按全部图片单图轮换；Medium / Wide / Large 保持原有 Photos 分组。
+                            string smallImage = images[i % images.Count];
+                            int groupIndex = i % groupCount;
+                            int groupOccurrence = i / groupCount;
+                            var group = RotateGroupOrder(groups[groupIndex], groupOccurrence);
+                            xml = BuildPhotosXml(group, smallImage);
+                        }
+                        var document = CreateXmlDocument(xml);
+                        // 每次取当前时间，避免低端机循环耗时较长时首条预排时间落到过去导致失败。
+                        DateTimeOffset delivery = DateTimeOffset.Now.AddSeconds((double)seconds * i);
+                        var planned = new ScheduledTileNotification(document, delivery)
+                        {
+                            Id = batch + i.ToString("D3"),
+                            ExpirationTime = delivery.AddDays(7)
+                        };
+                        updater.AddToSchedule(planned);
+                        scheduled++;
+                        scheduleEndUtcTicks = delivery.UtcDateTime.Ticks;
+                    }
+                    catch (Exception ex)
+                    {
+                        Helpers.DebugLog.WriteAlways("TILE",
+                            "mobile schedule stopped at " + scheduled + "/" + MobileScheduledNotificationCount + ": " + ex.Message);
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                // 单图无需预排：记录到与当前磁贴 7 天有效期一致，重复应用时跳过无意义的重复推送。
+                scheduleEndUtcTicks = now.AddDays(7).UtcDateTime.Ticks;
+            }
+
+            SaveMobilePhotoState(key, scheduleEndUtcTicks);
+            sw.Stop();
+            Helpers.DebugLog.WriteAlways("TILE",
+                "mobile scheduled photo tile active, mode=" + modeTag + ", images=" + images.Count +
+                ", groups=" + (groups != null ? groups.Count : 0) + ", interval=" + seconds +
+                "s, scheduled=" + scheduled + ", endUtc=" + scheduleEndUtcTicks +
+                ", elapsedMs=" + sw.ElapsedMilliseconds);
+        }
+
+        private static void EnsureMobilePhotoStateLoaded()
+        {
+            if (_mobilePhotoStateLoaded) return;
+            _mobilePhotoStateLoaded = true;
+            try
+            {
+                var values = ApplicationData.Current.LocalSettings.Values;
+                if (values.TryGetValue(MobileScheduleKeySetting, out object keyRaw) && keyRaw is string key)
+                {
+                    _mobilePhotoKey = key;
+                }
+                if (values.TryGetValue(MobileScheduleEndSetting, out object endRaw) && endRaw is long end)
+                {
+                    _mobilePhotoScheduleEndUtcTicks = end;
+                }
+            }
+            catch { }
+        }
+
+        private static void SaveMobilePhotoState(string key, long endUtcTicks)
+        {
+            _mobilePhotoKey = key;
+            _mobilePhotoScheduleEndUtcTicks = endUtcTicks;
+            _mobilePhotoStateLoaded = true;
+            try
+            {
+                var values = ApplicationData.Current.LocalSettings.Values;
+                values[MobileScheduleKeySetting] = key ?? string.Empty;
+                values[MobileScheduleEndSetting] = endUtcTicks;
+            }
+            catch { }
+        }
+
+        private static bool HasMobileSchedule(TileUpdater updater)
+        {
+            try
+            {
+                return updater.GetScheduledTileNotifications().Count > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        /// <summary>清除移动端预排的后续磁贴更新（否则离开图片轮播后预排更新仍会覆盖当前磁贴）。
+        /// 桌面端直接返回，保证不影响既有磁贴调度。</summary>
+        private static void ClearMobileSchedule(TileUpdater updater)
+        {
+            if (!Helpers.UwpCompat.IsMobile) return;
+
+            _mobilePhotoKey = null;
+            _mobilePhotoScheduleEndUtcTicks = 0;
+            _mobilePhotoStateLoaded = true;
+            try
+            {
+                var values = ApplicationData.Current.LocalSettings.Values;
+                values.Remove(MobileScheduleKeySetting);
+                values.Remove(MobileScheduleEndSetting);
+            }
+            catch { }
+
+            try
+            {
+                var scheduled = updater.GetScheduledTileNotifications();
+                if (scheduled == null || scheduled.Count == 0) return;
+                int removed = 0;
+                int failed = 0;
+                foreach (var item in scheduled.ToList())
+                {
+                    try
+                    {
+                        updater.RemoveFromSchedule(item);
+                        removed++;
+                    }
+                    catch (Exception ex)
+                    {
+                        failed++;
+                        Helpers.DebugLog.WriteAlways("TILE", "remove scheduled tile failed: " + ex.Message);
+                    }
+                }
+                Helpers.DebugLog.WriteAlways("TILE",
+                    "mobile schedule cleared, removed=" + removed + ", failed=" + failed);
+            }
+            catch (Exception ex)
+            {
+                Helpers.DebugLog.WriteAlways("TILE", "clear mobile schedule failed: " + ex.Message);
+            }
+        }
+
         /// <summary>诊断用：推送一张包内已知可用的图片，验证磁贴通道本身。</summary>
         public static void PushTestTile()
         {
@@ -888,10 +1220,15 @@ namespace HyperMedia_Lite.Services
                 _currentTilePlaying = null;
                 string image = "ms-appx:///Assets/LargeTile.scale-100.png";
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication();
+                ClearMobileSchedule(updater);
                 updater.EnableNotificationQueue(false);
                 updater.Clear();
-                updater.Update(CreateNotification(BuildPhotosXml(new[] { image })));
-                Helpers.DebugLog.WriteAlways("TILE", "test tile pushed");
+                // 移动端用单图模板验证磁贴通道与小磁贴渲染，避免 Photos 模板本身干扰诊断。
+                string xml = Helpers.UwpCompat.IsMobile
+                    ? BuildSingleImageXml(image)
+                    : BuildPhotosXml(new[] { image });
+                updater.Update(CreateNotification(xml));
+                Helpers.DebugLog.WriteAlways("TILE", "test tile pushed, mobile=" + Helpers.UwpCompat.IsMobile);
             }
             catch (Exception ex)
             {
@@ -910,6 +1247,7 @@ namespace HyperMedia_Lite.Services
                 _currentTileArtist = null;
                 _currentTilePlaying = null;
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication();
+                ClearMobileSchedule(updater);
                 updater.EnableNotificationQueue(false);
                 updater.Clear();
             }
@@ -963,12 +1301,33 @@ namespace HyperMedia_Lite.Services
                 "</visual></tile>";
         }
 
-        private static string BuildPhotosXml(IEnumerable<string> images)
+        private static string BuildPhotosXml(IEnumerable<string> images, string mobileSmallImage = null)
         {
+            var list = images as IList<string> ?? new List<string>(images);
             string items = string.Empty;
-            foreach (string image in images)
+            foreach (string image in list)
             {
                 items += "<image src=\"" + image + "\"/>";
+            }
+
+            if (Helpers.UwpCompat.IsMobile)
+            {
+                // Windows 10 Mobile 的 TileSmall 不按 hint-presentation="photos" 渲染：
+                // Photos 模板里的多个 <image> 会被当成普通自适应内联元素纵向堆叠。
+                // 小磁贴单独发送单张 placement="background" 图片；系统预排时可通过
+                // mobileSmallImage 指定当前小磁贴图片，Medium / Wide / Large 仍用 Photos 模板。
+                string smallSource = !string.IsNullOrEmpty(mobileSmallImage)
+                    ? mobileSmallImage
+                    : (list.Count > 0 ? list[0] : null);
+                string small = smallSource != null
+                    ? "<binding template=\"TileSmall\"><image src=\"" + smallSource + "\" placement=\"background\"/></binding>"
+                    : "<binding template=\"TileSmall\"/>";
+                return "<tile><visual version=\"3\" branding=\"none\">" +
+                    small +
+                    "<binding template=\"TileMedium\" hint-presentation=\"photos\">" + items + "</binding>" +
+                    "<binding template=\"TileWide\" hint-presentation=\"photos\">" + items + "</binding>" +
+                    "<binding template=\"TileLarge\" hint-presentation=\"photos\">" + items + "</binding>" +
+                    "</visual></tile>";
             }
 
             return "<tile><visual version=\"3\" branding=\"none\">" +
@@ -1061,11 +1420,16 @@ namespace HyperMedia_Lite.Services
             }
         }
 
-        private static TileNotification CreateNotification(string xml)
+        private static Windows.Data.Xml.Dom.XmlDocument CreateXmlDocument(string xml)
         {
             var document = new Windows.Data.Xml.Dom.XmlDocument();
             document.LoadXml(xml);
-            return new TileNotification(document);
+            return document;
+        }
+
+        private static TileNotification CreateNotification(string xml)
+        {
+            return new TileNotification(CreateXmlDocument(xml));
         }
 
         private static string XmlEscape(string value)

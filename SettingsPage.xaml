@@ -395,7 +395,7 @@
                             <ComboBoxItem Content="30 秒" Tag="30"/>
                             <ComboBoxItem Content="60 秒" Tag="60"/>
                         </ComboBox>
-                        <TextBlock Text="自定义间隔只在应用运行时生效，离开应用时固定当前画面、回到前台后继续；系统默认由 Windows 控制节奏，关闭或挂起应用后仍轮播"
+                        <TextBlock Text="Windows 10 Mobile 小磁贴改用系统预排更新轮播（系统默认按 10 秒节奏；自定义间隔沿用原单图模板按所选秒数），应用挂起后仍会继续，重新打开应用会自动续排；其余磁贴尺寸仍保留原有显示方式（桌面端行为不变：系统默认由 Windows 控制节奏，自定义间隔仅在应用运行时生效，离开应用时固定当前画面、回到前台后继续）"
                                    FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                         <TextBlock Text="磁贴图片数量" FontSize="12" Margin="0,12,0,0"
@@ -412,7 +412,7 @@
                             <ComboBoxItem Content="36 张" Tag="36"/>
                             <ComboBoxItem Content="60 张" Tag="60"/>
                         </ComboBox>
-                        <TextBlock Text="进入磁贴轮播的图片张数（收藏优先，不足时用全部图片补齐）；超过 12 张按 12 张一组经系统通知队列轮换；数量较大时首次生成更耗时"
+                        <TextBlock Text="进入磁贴轮播的图片张数（收藏优先，不足时用全部图片补齐）；桌面端超过 12 张时分组经系统通知队列轮换，移动端小磁贴轮换全部图片（其余尺寸沿用原分组）；数量较大时首次生成更耗时"
                                    FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"
                                    Foreground="{StaticResource TextSecondaryBrush}"/>
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
